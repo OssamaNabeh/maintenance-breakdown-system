@@ -1,12 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Download, Eye, EyeOff, Info, Plus } from 'lucide-react';
+import {
+  Activity,
+  AlertOctagon,
+  Clock,
+  Download,
+  Eye,
+  EyeOff,
+  Factory,
+  Info,
+  Plus,
+} from 'lucide-react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Legend,
+  Pie,
+  PieChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -74,12 +87,12 @@ interface TrendResponse {
 }
 
 const GROUPS = [
-  { key: 'overall', labelKey: 'overall' },
   { key: 'plant', labelKey: 'plant' },
   { key: 'department', labelKey: 'department' },
   { key: 'machine_type', labelKey: 'machineType' },
   { key: 'machine', labelKey: 'machine' },
   { key: 'technician', labelKey: 'technician' },
+  { key: 'overall', labelKey: 'overall' },
 ] as const;
 
 export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'monthly' | 'trends' }) {
@@ -101,14 +114,17 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<{ years: number[]; current_year: number }>('/analysis/years').then((res) => {
-      if (res.years?.length) {
-        setYears(res.years);
-        if (!searchParams.get('year') && res.years.length > 0 && !res.years.includes(year)) {
-          setYear(res.years[0]);
+    api
+      .get<{ years: number[]; current_year: number }>('/analysis/years')
+      .then((res) => {
+        if (res.years?.length) {
+          setYears(res.years);
+          if (!searchParams.get('year') && res.years.length > 0 && !res.years.includes(year)) {
+            setYear(res.years[0]);
+          }
         }
-      }
-    }).catch(() => {});
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -159,19 +175,32 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
     return rows;
   }, [data, hideEmpty, groupBy, searchText]);
 
+  const maxRepairTime = useMemo(
+    () => Math.max(1, ...filteredRows.map((r) => r.repair_time.minor_only)),
+    [filteredRows]
+  );
+
   const chartData = useMemo(() => {
     if (!data || groupBy === 'overall') return [];
     return [...data.rows]
       .filter((r) => r.total_count > 0)
       .sort((a, b) => b.repair_time.minor_only - a.repair_time.minor_only)
-      .slice(0, 8)
+      .slice(0, 7)
       .map((r) => ({
-        name: r.group_label.length > 20 ? r.group_label.slice(0, 20) + '…' : r.group_label,
+        name: r.group_label.length > 18 ? r.group_label.slice(0, 18) + '…' : r.group_label,
         Major: r.major.count,
         Minor: r.minor.count,
         repairTime: r.repair_time.minor_only,
       }));
   }, [data, groupBy]);
+
+  const pieData = useMemo(() => {
+    if (!data) return [];
+    return [
+      { name: tr('minor'), value: data.overall.minor.count, color: 'var(--chart-minor)' },
+      { name: tr('major'), value: data.overall.major.count, color: 'var(--chart-major)' },
+    ].filter((d) => d.value > 0);
+  }, [data, tr]);
 
   const handleRowClick = (row: MeasureRow) => {
     if (!data || !row.group_id || groupBy === 'overall') return;
@@ -196,6 +225,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
   return (
     <>
+      {/* Unified Compact Header + Mode & Period Controls */}
       <div className="page-header">
         <div>
           <h1>
@@ -207,76 +237,75 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
           </h1>
           {data && initialMode !== 'trends' && (
             <p className="page-subtitle num">
-              {data.range.from} → {data.range.to} · {formatNumber(data.availability.working_days)}{' '}
-              {tr('workingDays')} ({formatNumber(data.availability.available_minutes)} {tr('minUnit')})
+              {data.range.from} → {data.range.to} · {formatNumber(data.availability.working_days)} {tr('workingDays')}
             </p>
           )}
         </div>
-        {initialMode !== 'trends' && (
-          <a href={exportUrl} className="btn btn-secondary btn-sm" style={{ height: 36 }}>
-            <Download size={15} />
-            <span>{tr('exportExcel')}</span>
-          </a>
-        )}
-      </div>
 
-      {/* Filter Bar */}
-      <div className="filter-bar">
-        <div className="segmented" role="tablist">
-          <button className={initialMode === 'up-to-date' ? 'active' : ''} onClick={() => switchMode('up-to-date')}>
-            {tr('upToDate')}
-          </button>
-          <button className={initialMode === 'monthly' ? 'active' : ''} onClick={() => switchMode('monthly')}>
-            {tr('monthly')}
-          </button>
-          <button className={initialMode === 'trends' ? 'active' : ''} onClick={() => switchMode('trends')}>
-            {tr('trends')}
-          </button>
-        </div>
+        <div className="header-controls">
+          <div className="segmented" role="tablist">
+            <button className={initialMode === 'up-to-date' ? 'active' : ''} onClick={() => switchMode('up-to-date')}>
+              {tr('upToDate')}
+            </button>
+            <button className={initialMode === 'monthly' ? 'active' : ''} onClick={() => switchMode('monthly')}>
+              {tr('monthly')}
+            </button>
+            <button className={initialMode === 'trends' ? 'active' : ''} onClick={() => switchMode('trends')}>
+              {tr('trends')}
+            </button>
+          </div>
 
-        <select
-          className="select"
-          style={{ width: 'auto', minWidth: 100 }}
-          value={year}
-          aria-label={tr('year')}
-          onChange={(e) => {
-            const y = Number(e.target.value);
-            setYear(y);
-            setSearchParams((p) => {
-              p.set('year', String(y));
-              return p;
-            });
-          }}
-        >
-          {years.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
-
-        {initialMode === 'monthly' && (
           <select
             className="select"
-            style={{ width: 'auto', minWidth: 130 }}
-            value={month}
-            aria-label={tr('month')}
+            style={{ width: 'auto', minWidth: 90, minHeight: 36 }}
+            value={year}
+            aria-label={tr('year')}
             onChange={(e) => {
-              const m = Number(e.target.value);
-              setMonth(m);
+              const y = Number(e.target.value);
+              setYear(y);
               setSearchParams((p) => {
-                p.set('month', String(m));
+                p.set('year', String(y));
                 return p;
               });
             }}
           >
-            {monthNames.map((name, idx) => (
-              <option key={idx + 1} value={idx + 1}>
-                {idx + 1} - {name}
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
               </option>
             ))}
           </select>
-        )}
+
+          {initialMode === 'monthly' && (
+            <select
+              className="select"
+              style={{ width: 'auto', minWidth: 120, minHeight: 36 }}
+              value={month}
+              aria-label={tr('month')}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                setMonth(m);
+                setSearchParams((p) => {
+                  p.set('month', String(m));
+                  return p;
+                });
+              }}
+            >
+              {monthNames.map((name, idx) => (
+                <option key={idx + 1} value={idx + 1}>
+                  {idx + 1} - {name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {initialMode !== 'trends' && (
+            <a href={exportUrl} className="btn btn-secondary btn-sm" style={{ height: 36 }}>
+              <Download size={15} />
+              <span>{tr('exportExcel')}</span>
+            </a>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -289,7 +318,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
       )}
 
       {loading && (
-        <div className="card card-body" style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
+        <div className="card card-body" style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
           {tr('loading')}
         </div>
       )}
@@ -302,22 +331,20 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
               <h2 className="card-title">
                 {tr('mttr')} ({tr('minUnit')}) — {year}
               </h2>
-              <span className="chip chip-minor num">
-                UTD: {formatNumber(trendData.up_to_date.mttr, 1)}
-              </span>
+              <span className="chip chip-minor num">UTD: {formatNumber(trendData.up_to_date.mttr, 1)}</span>
             </div>
-            <div className="card-body" style={{ height: 300 }}>
+            <div className="card-body" style={{ height: 310 }} dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={trendData.months}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                   <XAxis dataKey="month_name_ar" tick={{ fontSize: 12 }} />
                   <YAxis tick={{ fontSize: 12 }} />
                   <Tooltip />
-                  <Bar dataKey="mttr" name="MTTR" fill="var(--chart-mttr)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="mttr" name="MTTR" fill="var(--chart-mttr)" radius={[5, 5, 0, 0]} maxBarSize={36} />
                   {trendData.up_to_date.mttr !== null && (
                     <ReferenceLine
                       y={trendData.up_to_date.mttr}
-                      stroke="var(--accent-500)"
+                      stroke="var(--danger-600)"
                       strokeWidth={2}
                       strokeDasharray="6 4"
                       label={{ value: `UTD ${trendData.up_to_date.mttr}`, position: 'insideTopRight', fontSize: 11 }}
@@ -333,22 +360,20 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
               <h2 className="card-title">
                 {tr('mtbf')} ({tr('minUnit')}) — {year}
               </h2>
-              <span className="chip chip-neutral num">
-                UTD: {formatNumber(trendData.up_to_date.mtbf, 0)}
-              </span>
+              <span className="chip chip-neutral num">UTD: {formatNumber(trendData.up_to_date.mtbf, 0)}</span>
             </div>
-            <div className="card-body" style={{ height: 300 }}>
+            <div className="card-body" style={{ height: 310 }} dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={trendData.months}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                   <XAxis dataKey="month_name_ar" tick={{ fontSize: 12 }} />
                   <YAxis tick={{ fontSize: 12 }} />
                   <Tooltip />
-                  <Bar dataKey="mtbf" name="MTBF" fill="var(--chart-mtbf)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="mtbf" name="MTBF" fill="var(--chart-mtbf)" radius={[5, 5, 0, 0]} maxBarSize={36} />
                   {trendData.up_to_date.mtbf !== null && (
                     <ReferenceLine
                       y={trendData.up_to_date.mtbf}
-                      stroke="var(--accent-500)"
+                      stroke="var(--primary-600)"
                       strokeWidth={2}
                       strokeDasharray="6 4"
                       label={{ value: `UTD ${formatNumber(trendData.up_to_date.mtbf, 0)}`, position: 'insideTopRight', fontSize: 11 }}
@@ -364,66 +389,83 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
       {/* UP-TO-DATE / MONTHLY MODE */}
       {!loading && initialMode !== 'trends' && data && (
         <>
-          {/* KPI Strip */}
-          <div className="kpi-grid">
+          {/* 4 Executive Hero KPI Cards */}
+          <div className="kpi-grid-4">
             <div className="kpi-card">
-              <span className="kpi-label">{tr('totalBreakdowns')}</span>
-              <span className="kpi-value num">{formatNumber(data.overall.total_count)}</span>
-              <span className="kpi-sub num">
-                {tr('minor')}: {formatNumber(data.overall.minor.count)}
-              </span>
+              <div className="kpi-top">
+                <span className="kpi-label">{tr('totalBreakdowns')}</span>
+                <span className="kpi-icon">
+                  <Activity size={16} />
+                </span>
+              </div>
+              <div className="kpi-value num">{formatNumber(data.overall.total_count)}</div>
+              <div className="kpi-sub">
+                <span>
+                  {tr('minor')}: <strong className="num">{formatNumber(data.overall.minor.count)}</strong>
+                </span>
+                <span style={{ color: data.overall.major.count > 0 ? 'var(--danger-600)' : undefined }}>
+                  Major: <strong className="num">{formatNumber(data.overall.major.count)}</strong>
+                </span>
+              </div>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">{tr('repairTime')} (Minor)</span>
-              <span className="kpi-value num">
+              <div className="kpi-top">
+                <span className="kpi-label">{tr('repairTime')} (Minor)</span>
+                <span className="kpi-icon neutral">
+                  <Clock size={16} />
+                </span>
+              </div>
+              <div className="kpi-value num">
                 {formatDurationParts(data.overall.repair_time.minor_only, lang).primary}
-              </span>
-              <span className="kpi-sub num">
-                {formatDurationParts(data.overall.repair_time.minor_only, lang).secondary || '—'}
-              </span>
+              </div>
+              <div className="kpi-sub num">
+                <span>{formatDurationParts(data.overall.repair_time.minor_only, lang).secondary || '—'}</span>
+                <span>
+                  MTTR: <strong>{formatNumber(data.overall.mttr.minor_only, 1)}</strong>
+                </span>
+              </div>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">{tr('mttr')}</span>
-              <span className="kpi-value num">
-                {data.overall.mttr.minor_only !== null
-                  ? `${formatNumber(data.overall.mttr.minor_only, 1)} ${tr('minUnit')}`
-                  : '–'}
-              </span>
-              <span className="kpi-sub">{lang === 'ar' ? 'متوسط وقت الإصلاح' : 'Avg Minor repair'}</span>
-            </div>
-
-            <div className="kpi-card">
-              <span className="kpi-label">{tr('mtbf')}</span>
-              <span className="kpi-value num">
+              <div className="kpi-top">
+                <span className="kpi-label">{tr('mtbf')}</span>
+                <span className="kpi-icon">
+                  <AlertOctagon size={16} />
+                </span>
+              </div>
+              <div className="kpi-value num">
                 {data.overall.mtbf.minor_only !== null
                   ? `${formatNumber(data.overall.mtbf.minor_only, 0)} ${tr('minUnit')}`
                   : '–'}
-              </span>
-              <span className="kpi-sub num">
-                {formatDurationParts(data.overall.mtbf.minor_only, lang).secondary || '—'}
-              </span>
+              </div>
+              <div className="kpi-sub num">
+                <span>{formatDurationParts(data.overall.mtbf.minor_only, lang).secondary || '—'}</span>
+                <span>{lang === 'ar' ? 'متوسط بين الأعطال' : 'Mean time between'}</span>
+              </div>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">{tr('major')}</span>
-              <span className="kpi-value num" style={{ color: data.overall.major.count > 0 ? 'var(--danger-600)' : undefined }}>
-                {formatNumber(data.overall.major.count)}
-              </span>
-              <span className="kpi-sub num">
-                {formatPercent(data.overall.major.share)} · {formatDurationParts(data.overall.major.duration, lang).primary}
-              </span>
-            </div>
-
-            <div className="kpi-card">
-              <span className="kpi-label">{tr('prodEffectYes')}</span>
-              <span className="kpi-value num" style={{ color: data.overall.production_effect.count > 0 ? 'var(--warning-600)' : undefined }}>
-                {formatNumber(data.overall.production_effect.count)}
-              </span>
-              <span className="kpi-sub num">
-                {formatPercent(data.overall.production_effect.share)} · {formatDurationParts(data.overall.production_effect.duration, lang).primary}
-              </span>
+              <div className="kpi-top">
+                <span className="kpi-label">{tr('prodEffectYes')}</span>
+                <span className="kpi-icon warning">
+                  <Factory size={16} />
+                </span>
+              </div>
+              <div className="kpi-value num">{formatNumber(data.overall.production_effect.count)}</div>
+              <div className="mini-bar-track">
+                <div
+                  className="mini-bar-fill"
+                  style={{
+                    width: `${Math.min(100, (data.overall.production_effect.share ?? 0) * 100)}%`,
+                    background: 'var(--warning-600)',
+                  }}
+                />
+              </div>
+              <div className="kpi-sub num">
+                <span>{formatPercent(data.overall.production_effect.share)}</span>
+                <span>{formatDurationParts(data.overall.production_effect.duration, lang).primary}</span>
+              </div>
             </div>
           </div>
 
@@ -437,12 +479,12 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
             </div>
           ) : (
             <>
-              {/* Grouping Tabs */}
-              <div className="tabs" role="tablist">
+              {/* Grouping Selector + Insights Row */}
+              <div className="group-pills" role="tablist">
                 {GROUPS.map((g) => (
                   <button
                     key={g.key}
-                    className={`tab-btn ${groupBy === g.key ? 'active' : ''}`}
+                    className={`group-pill ${groupBy === g.key ? 'active' : ''}`}
                     onClick={() => {
                       setGroupBy(g.key);
                       setSearchText('');
@@ -457,46 +499,82 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                 ))}
               </div>
 
-              {/* Charts (hidden on Overall) */}
               {groupBy !== 'overall' && chartData.length > 0 && (
-                <div className="charts-grid">
+                <div className="insights-grid">
+                  {/* Left: Ranked Bar Chart */}
                   <div className="card">
                     <div className="card-header">
                       <h2 className="card-title">
-                        {lang === 'ar' ? 'الأعطال الرئيسية مقابل العادية' : 'Major vs Minor Breakdowns'}
+                        {lang === 'ar' ? 'أعلى المجموعات في وقت الإصلاح (دقيقة)' : 'Top Groups by Repair Time (min)'}
                       </h2>
+                      <span className="field-hint">
+                        {lang === 'ar' ? 'أعلى 7 مجموعات' : 'Top 7'}
+                      </span>
                     </div>
-                    <div className="card-body" style={{ height: 260 }} dir="ltr">
+                    <div className="card-body" style={{ height: 265 }} dir="ltr">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} layout="vertical" margin={{ top: 8, right: 20, left: 12, bottom: 8 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                          <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
+                        <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
+                          <XAxis type="number" tick={{ fontSize: 12 }} />
                           <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 12 }} />
                           <Tooltip />
-                          <Legend wrapperStyle={{ paddingTop: 8, gap: 16 }} />
-                          <Bar dataKey="Minor" stackId="a" fill="var(--chart-minor)" name={tr('minor')} />
-                          <Bar dataKey="Major" stackId="a" fill="var(--chart-major)" name={tr('major')} />
+                          <Bar
+                            dataKey="repairTime"
+                            fill="var(--chart-mttr)"
+                            name={tr('repairTime')}
+                            radius={[0, 6, 6, 0]}
+                            barSize={18}
+                          />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
                   </div>
 
+                  {/* Right: Breakdown Composition & Impact */}
                   <div className="card">
                     <div className="card-header">
                       <h2 className="card-title">
-                        {lang === 'ar' ? 'وقت الإصلاح حسب المجموعة (دقيقة)' : 'Repair Time by Group (min)'}
+                        {lang === 'ar' ? 'توزيع الأعطال (Major / Minor)' : 'Breakdown Split'}
                       </h2>
                     </div>
-                    <div className="card-body" style={{ height: 260 }} dir="ltr">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} layout="vertical" margin={{ top: 8, right: 20, left: 12, bottom: 8 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                          <XAxis type="number" tick={{ fontSize: 12 }} />
-                          <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 12 }} />
-                          <Tooltip />
-                          <Bar dataKey="repairTime" fill="var(--chart-mttr)" name={tr('repairTime')} radius={[0, 4, 4, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
+                    <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      <div style={{ height: 155 }} dir="ltr">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={pieData}
+                              dataKey="value"
+                              nameKey="name"
+                              innerRadius={44}
+                              outerRadius={68}
+                              paddingAngle={3}
+                            >
+                              {pieData.map((entry) => (
+                                <Cell key={entry.name} fill={entry.color} />
+                              ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{tr('major')}</span>
+                          <strong className="num" style={{ color: 'var(--danger-600)' }}>
+                            {data.overall.major.count} ({formatPercent(data.overall.major.share)}) ·{' '}
+                            {formatDurationParts(data.overall.major.duration, lang).primary}
+                          </strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{tr('minor')}</span>
+                          <strong className="num">
+                            {data.overall.minor.count} ({formatPercent(data.overall.minor.share)}) ·{' '}
+                            {formatDurationParts(data.overall.minor.duration, lang).primary}
+                          </strong>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -527,8 +605,8 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {data.rows.length > 10 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {data.rows.length > 8 && (
                       <input
                         className="input"
                         style={{ minHeight: 34, width: 200 }}
@@ -583,7 +661,12 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                               )}
                             </td>
                             <td className="num-col num" title={formatDurationParts(row.repair_time.minor_only, lang).secondary}>
-                              {formatNumber(row.repair_time.minor_only)}
+                              <div className="inline-bar-wrap">
+                                <span style={{ fontWeight: 600 }}>{formatNumber(row.repair_time.minor_only)}</span>
+                                <div className="inline-bar">
+                                  <span style={{ width: `${Math.round((row.repair_time.minor_only / maxRepairTime) * 100)}%` }} />
+                                </div>
+                              </div>
                             </td>
                             <td className="num-col num">{formatNumber(row.mttr.minor_only, 1)}</td>
                             <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
@@ -601,9 +684,9 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                             </td>
                             <td className="num-col num">
                               {row.production_effect.count > 0 ? (
-                                <span style={{ fontWeight: 600 }}>
-                                  {row.production_effect.count}{' '}
-                                  <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>
+                                <span>
+                                  <strong>{row.production_effect.count}</strong>{' '}
+                                  <span style={{ color: 'var(--text-muted)' }}>
                                     ({formatPercent(row.production_effect.share)})
                                   </span>
                                 </span>
@@ -635,7 +718,6 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                       )}
                     </table>
                   ) : (
-                    /* Full 16-column Excel-equivalent Table */
                     <table className="data-table">
                       <thead>
                         <tr>
@@ -713,11 +795,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                 {/* Mobile Cards View */}
                 <div className="mobile-cards" style={{ padding: 12 }}>
                   {filteredRows.map((row) => (
-                    <div
-                      key={row.group_id ?? 'overall'}
-                      className="mobile-card"
-                      onClick={() => handleRowClick(row)}
-                    >
+                    <div key={row.group_id ?? 'overall'} className="mobile-card" onClick={() => handleRowClick(row)}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <strong dir="auto">{row.group_label}</strong>
                         <span className="chip chip-neutral num">
@@ -739,9 +817,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {row.major.count > 0 && (
-                          <span className="chip chip-major num">Major: {row.major.count}</span>
-                        )}
+                        {row.major.count > 0 && <span className="chip chip-major num">Major: {row.major.count}</span>}
                         {row.production_effect.count > 0 && (
                           <span className="chip chip-warning num">
                             {tr('prodEffectYes')}: {row.production_effect.count}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   CalendarX,
@@ -9,6 +10,7 @@ import {
   Menu,
   Moon,
   Plus,
+  PlusCircle,
   Repeat,
   SlidersHorizontal,
   Sun,
@@ -24,7 +26,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const isAnalysisRoute = location.pathname.startsWith('/analysis') && !location.pathname.startsWith('/analysis/duplicates');
+  const isAnalysisRoute =
+    location.pathname.startsWith('/analysis') && !location.pathname.startsWith('/analysis/duplicates');
 
   const navItems = [
     { to: '/analysis/up-to-date', label: tr('navAnalysis'), icon: BarChart3, section: 'analysis', customActive: isAnalysisRoute },
@@ -43,7 +46,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-brand">
-          <span className="sidebar-brand-mark">M</span>
+          <span className="sidebar-brand-mark">
+            <Activity size={16} strokeWidth={2.2} />
+          </span>
           <span className="nav-label">{tr('appName')}</span>
           {mobileOpen && (
             <button
@@ -73,7 +78,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     `nav-item ${item.customActive !== undefined ? (item.customActive ? 'active' : '') : isActive ? 'active' : ''}`
                   }
                 >
-                  <Icon size={20} strokeWidth={1.6} />
+                  <Icon size={18} strokeWidth={1.8} />
                   <span className="nav-label">{item.label}</span>
                 </NavLink>
               );
@@ -92,7 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   title={collapsed ? item.label : undefined}
                   className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                 >
-                  <Icon size={20} strokeWidth={1.6} />
+                  <Icon size={18} strokeWidth={1.8} />
                   <span className="nav-label">{item.label}</span>
                 </NavLink>
               );
@@ -106,7 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             title={collapsed ? tr('navSettings') : undefined}
             className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
           >
-            <SlidersHorizontal size={20} strokeWidth={1.6} />
+            <SlidersHorizontal size={18} strokeWidth={1.8} />
             <span className="nav-label">{tr('navSettings')}</span>
           </NavLink>
         </div>
@@ -120,14 +125,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setCollapsed((c) => !c)}
               aria-label="Toggle sidebar"
             >
-              <Menu size={20} />
+              <Menu size={19} />
             </button>
             <button
               className="icon-btn mobile-only"
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
             >
-              <Menu size={22} />
+              <Menu size={21} />
             </button>
             <span className="topbar-title">{tr('appName')}</span>
           </div>
@@ -164,6 +169,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="page-content">{children}</main>
       </div>
+
+      {/* Native-feeling Mobile Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <div className="mobile-bottom-nav-inner">
+          <NavLink to="/analysis/up-to-date" className={`mobile-nav-btn ${isAnalysisRoute ? 'active' : ''}`}>
+            <BarChart3 size={20} />
+            <span>{tr('navAnalysis')}</span>
+          </NavLink>
+          <NavLink to="/breakdowns" className={({ isActive }) => `mobile-nav-btn ${isActive ? 'active' : ''}`}>
+            <AlertTriangle size={20} />
+            <span>{tr('navBreakdowns')}</span>
+          </NavLink>
+          <NavLink to="/breakdowns/new" className={({ isActive }) => `mobile-nav-btn primary ${isActive ? 'active' : ''}`}>
+            <PlusCircle size={22} />
+            <span>{tr('addBreakdown')}</span>
+          </NavLink>
+          <button className="mobile-nav-btn" onClick={() => setMobileOpen(true)}>
+            <Menu size={20} />
+            <span>{lang === 'ar' ? 'المزيد' : 'More'}</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }
