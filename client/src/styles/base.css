@@ -617,7 +617,7 @@ textarea {
 
 .data-table th.num-col,
 .data-table td.num-col {
-  text-align: end;
+  text-align: center;
 }
 
 .data-table tbody tr:hover {
