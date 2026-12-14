@@ -157,10 +157,12 @@ export function createAnalysisRouter(db) {
          ORDER BY y DESC`
       );
       const currentYear = new Date().getFullYear();
-      const set = new Set(rows.map((r) => Number(r.y)).filter(Boolean));
+      const dataYears = rows.map((r) => Number(r.y)).filter(Boolean);
+      const defaultYear = dataYears[0] || currentYear;
+      const set = new Set(dataYears);
       set.add(currentYear);
       const years = Array.from(set).sort((a, b) => b - a);
-      res.json({ years, current_year: currentYear });
+      res.json({ years, current_year: currentYear, default_year: defaultYear });
     } catch (err) {
       next(err);
     }

@@ -105,12 +105,13 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
   useEffect(() => {
     api
-      .get<{ years: number[]; current_year: number }>('/analysis/years')
+      .get<{ years: number[]; current_year: number; default_year?: number }>('/analysis/years')
       .then((res) => {
         if (res.years?.length) {
           setYears(res.years);
-          if (!searchParams.get('year') && res.years.length > 0 && !res.years.includes(year)) {
-            setYear(res.years[0]);
+          if (!searchParams.get('year')) {
+            const target = res.default_year || res.years[0];
+            if (target && target !== year) setYear(target);
           }
         }
       })
