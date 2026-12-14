@@ -16,6 +16,7 @@ import {
   Repeat,
   SlidersHorizontal,
   Sun,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -38,6 +39,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { to: '/machines', label: tr('navMachines'), icon: Cog },
     { to: '/technicians', label: tr('navTechnicians'), icon: Wrench },
     { to: '/days-off', label: tr('navDaysOff'), icon: CalendarX },
+  ];
+
+  const drawerItems = [
+    ...navItems,
+    ...(user?.role === 'admin'
+      ? [{ to: '/settings?tab=users', label: lang === 'ar' ? 'المستخدمين والنشاط' : 'Users & Activity', icon: Users }]
+      : []),
     { to: '/settings', label: tr('navSettings'), icon: SlidersHorizontal },
   ];
 
@@ -79,12 +87,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className="topnav-actions">
           <button
-            className="btn btn-secondary btn-sm"
-            style={{ height: 34, fontWeight: 600 }}
+            className="btn btn-primary btn-sm"
+            style={{ height: 32, fontWeight: 600 }}
             onClick={() => navigate('/breakdowns/new')}
           >
-            <Plus size={15} />
+            <Plus size={14} />
             <span>{tr('addBreakdown')}</span>
+          </button>
+
+          {user?.role === 'admin' && (
+            <button
+              className="icon-btn"
+              onClick={() => navigate('/settings?tab=users')}
+              title={lang === 'ar' ? 'المستخدمين وسجل الدخول' : 'Users & Login Activity'}
+              aria-label="Users and Activity"
+            >
+              <Users size={17} />
+            </button>
+          )}
+
+          <button
+            className="icon-btn"
+            onClick={() => navigate('/settings')}
+            title={tr('navSettings')}
+            aria-label={tr('navSettings')}
+          >
+            <SlidersHorizontal size={17} />
           </button>
 
           <button
@@ -106,19 +134,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
 
           {user && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginInlineStart: 4 }}>
-              <span className="chip chip-neutral desktop-only" title={user.username}>
-                {user.display_name} · {user.role === 'admin' ? (lang === 'ar' ? 'مطور' : 'Admin') : (lang === 'ar' ? 'مهندس' : 'Engineer')}
-              </span>
-              <button
-                className="icon-btn"
-                onClick={logout}
-                title={lang === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
-                aria-label="Sign out"
-              >
-                <LogOut size={16} />
-              </button>
-            </div>
+            <button
+              className="icon-btn"
+              onClick={logout}
+              title={`${user.display_name} (${user.role}) — ${lang === 'ar' ? 'تسجيل الخروج' : 'Sign out'}`}
+              aria-label="Sign out"
+            >
+              <LogOut size={16} />
+            </button>
           )}
         </div>
       </header>
@@ -138,7 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
         <nav className="mobile-drawer-nav">
-          {navItems.map((item) => {
+          {drawerItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

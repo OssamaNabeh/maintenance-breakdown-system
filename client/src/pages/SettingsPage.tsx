@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
 import { api } from '../api/client';
 import { useApp } from '../app/AppContext';
@@ -50,8 +51,22 @@ interface DryRunResult {
 
 export function SettingsPage() {
   const { lang, tr, user, settings, refreshSettings, notify } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
-  const [tab, setTab] = useState<'rules' | 'lists' | 'import' | 'users' | 'password'>('rules');
+  const [tab, setTab] = useState<'rules' | 'lists' | 'import' | 'users' | 'password'>(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'users' && isAdmin) return 'users';
+    if (qTab === 'import' && isAdmin) return 'import';
+    if (qTab === 'lists' || qTab === 'password') return qTab;
+    return 'rules';
+  });
+
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'users' && isAdmin) setTab('users');
+    else if (qTab === 'import' && isAdmin) setTab('import');
+    else if (qTab === 'lists' || qTab === 'password' || qTab === 'rules') setTab(qTab);
+  }, [searchParams, isAdmin]);
 
   // Rules state
   const [threshold, setThreshold] = useState(String(settings.classification_threshold_minutes));

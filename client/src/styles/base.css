@@ -55,21 +55,22 @@ textarea {
   height: var(--topbar-height);
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
-  padding-inline: 28px;
+  padding-inline: 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 12px;
 }
 
 .topnav-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .brand-mark {
@@ -87,23 +88,18 @@ textarea {
 .topnav-links {
   display: flex;
   align-items: stretch;
-  gap: 6px;
+  gap: 2px;
   height: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.topnav-links::-webkit-scrollbar {
-  display: none;
+  flex-wrap: nowrap;
 }
 
 .topnav-link {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding-inline: 12px;
-  font-size: 13.5px;
+  gap: 6px;
+  padding-inline: 9px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
