@@ -1,26 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Calendar, Download, Eye, EyeOff, Plus, Search } from 'lucide-react';
 import {
-  Activity,
-  AlertOctagon,
-  Clock,
-  Download,
-  Eye,
-  EyeOff,
-  Factory,
-  Info,
-  Plus,
-} from 'lucide-react';
-import {
-  Bar,
-  BarChart,
+  Area,
+  AreaChart,
   CartesianGrid,
-  Cell,
-  ComposedChart,
-  Legend,
-  Pie,
-  PieChart,
-  ReferenceLine,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -83,6 +69,8 @@ interface TrendResponse {
     mtbf: number | null;
     repair_time: number;
     total_count: number;
+    major_count: number;
+    minor_count: number;
   }>;
 }
 
@@ -92,8 +80,9 @@ const GROUPS = [
   { key: 'machine_type', labelKey: 'machineType' },
   { key: 'machine', labelKey: 'machine' },
   { key: 'technician', labelKey: 'technician' },
-  { key: 'overall', labelKey: 'overall' },
 ] as const;
+
+const CAT_COLORS = ['#16A34A', '#22C55E', '#84CC16', '#FACC15', '#94A3B8', '#CBD5E1'];
 
 export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'monthly' | 'trends' }) {
   const { lang, tr } = useApp();
@@ -134,17 +123,18 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
     const load = async () => {
       try {
-        if (initialMode === 'trends') {
-          const res = await api.get<TrendResponse>(`/analysis/trend?year=${year}&entity_type=overall`);
-          if (!cancelled) setTrendData(res);
-        } else if (initialMode === 'monthly') {
-          const res = await api.get<AnalysisResponse>(
-            `/analysis/monthly?year=${year}&month=${month}&group_by=${groupBy}`
-          );
-          if (!cancelled) setData(res);
-        } else {
-          const res = await api.get<AnalysisResponse>(`/analysis/up-to-date?year=${year}&group_by=${groupBy}`);
-          if (!cancelled) setData(res);
+        const analysisPath =
+          initialMode === 'monthly'
+            ? `/analysis/monthly?year=${year}&month=${month}&group_by=${groupBy}`
+            : `/analysis/up-to-date?year=${year}&group_by=${groupBy}`;
+
+        const [aRes, tRes] = await Promise.all([
+          api.get<AnalysisResponse>(analysisPath),
+          api.get<TrendResponse>(`/analysis/trend?year=${year}&entity_type=overall`),
+        ]);
+        if (!cancelled) {
+          setData(aRes);
+          setTrendData(tRes);
         }
       } catch (e: unknown) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to load analysis');
@@ -158,14 +148,14 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
     };
   }, [initialMode, year, month, groupBy]);
 
-  const switchMode = (m: 'up-to-date' | 'monthly' | 'trends') => {
+  const switchMode = (m: 'up-to-date' | 'monthly') => {
     navigate(`/analysis/${m}?year=${year}${m === 'monthly' ? `&month=${month}` : ''}&group=${groupBy}`);
   };
 
   const filteredRows = useMemo(() => {
     if (!data) return [];
     let rows = data.rows;
-    if (hideEmpty && groupBy !== 'overall') {
+    if (hideEmpty) {
       rows = rows.filter((r) => r.total_count > 0);
     }
     if (searchText.trim()) {
@@ -173,37 +163,18 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
       rows = rows.filter((r) => r.group_label.toLowerCase().includes(q));
     }
     return rows;
-  }, [data, hideEmpty, groupBy, searchText]);
+  }, [data, hideEmpty, searchText]);
 
-  const maxRepairTime = useMemo(
-    () => Math.max(1, ...filteredRows.map((r) => r.repair_time.minor_only)),
-    [filteredRows]
-  );
-
-  const chartData = useMemo(() => {
-    if (!data || groupBy === 'overall') return [];
-    return [...data.rows]
-      .filter((r) => r.total_count > 0)
-      .sort((a, b) => b.repair_time.minor_only - a.repair_time.minor_only)
-      .slice(0, 7)
-      .map((r) => ({
-        name: r.group_label.length > 18 ? r.group_label.slice(0, 18) + '…' : r.group_label,
-        Major: r.major.count,
-        Minor: r.minor.count,
-        repairTime: r.repair_time.minor_only,
-      }));
-  }, [data, groupBy]);
-
-  const pieData = useMemo(() => {
+  const topCategories = useMemo(() => {
     if (!data) return [];
-    return [
-      { name: tr('minor'), value: data.overall.minor.count, color: 'var(--chart-minor)' },
-      { name: tr('major'), value: data.overall.major.count, color: 'var(--chart-major)' },
-    ].filter((d) => d.value > 0);
-  }, [data, tr]);
+    return [...data.rows]
+      .filter((r) => r.repair_time.minor_only > 0)
+      .sort((a, b) => b.repair_time.minor_only - a.repair_time.minor_only)
+      .slice(0, 5);
+  }, [data]);
 
   const handleRowClick = (row: MeasureRow) => {
-    if (!data || !row.group_id || groupBy === 'overall') return;
+    if (!data || !row.group_id) return;
     const paramMap: Record<string, string> = {
       plant: 'plant_id',
       department: 'department_id',
@@ -217,47 +188,48 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   };
 
   const monthNames = lang === 'ar' ? ARABIC_MONTHS : ENGLISH_MONTHS;
-
   const exportUrl =
     initialMode === 'monthly'
       ? `/api/analysis/export?mode=monthly&year=${year}&month=${month}&group_by=${groupBy}`
       : `/api/analysis/export?mode=up-to-date&year=${year}&group_by=${groupBy}`;
 
+  // Availability % for equalizer bars
+  const availabilityPct = useMemo(() => {
+    if (!data || !data.availability.available_minutes) return 100;
+    const pct =
+      ((data.availability.available_minutes - data.overall.repair_time.minor_only) /
+        data.availability.available_minutes) *
+      100;
+    return Math.max(0, Math.min(100, pct));
+  }, [data]);
+
+  const minorRatePct = useMemo(() => {
+    if (!data || !data.overall.total_count) return 100;
+    return (data.overall.minor.count / data.overall.total_count) * 100;
+  }, [data]);
+
+  const sparklineData = useMemo(
+    () => (trendData?.months || []).filter((m) => m.total_count > 0 || m.month <= new Date().getMonth() + 1),
+    [trendData]
+  );
+
   return (
     <>
-      {/* Unified Compact Header + Mode & Period Controls */}
-      <div className="page-header">
-        <div>
-          <h1>
-            {initialMode === 'up-to-date'
-              ? tr('upToDate')
-              : initialMode === 'monthly'
-                ? tr('monthly')
-                : tr('trends')}
-          </h1>
-          {data && initialMode !== 'trends' && (
-            <p className="page-subtitle num">
-              {data.range.from} → {data.range.to} · {formatNumber(data.availability.working_days)} {tr('workingDays')}
-            </p>
-          )}
-        </div>
-
-        <div className="header-controls">
+      {/* Sypher-style Compact Sub-bar */}
+      <div className="subbar">
+        <div className="subbar-start">
           <div className="segmented" role="tablist">
-            <button className={initialMode === 'up-to-date' ? 'active' : ''} onClick={() => switchMode('up-to-date')}>
+            <button className={initialMode !== 'monthly' ? 'active' : ''} onClick={() => switchMode('up-to-date')}>
               {tr('upToDate')}
             </button>
             <button className={initialMode === 'monthly' ? 'active' : ''} onClick={() => switchMode('monthly')}>
               {tr('monthly')}
             </button>
-            <button className={initialMode === 'trends' ? 'active' : ''} onClick={() => switchMode('trends')}>
-              {tr('trends')}
-            </button>
           </div>
 
           <select
             className="select"
-            style={{ width: 'auto', minWidth: 90, minHeight: 36 }}
+            style={{ width: 'auto', minWidth: 88, minHeight: 32, height: 32 }}
             value={year}
             aria-label={tr('year')}
             onChange={(e) => {
@@ -270,16 +242,14 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
             }}
           >
             {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
+              <option key={y} value={y}>{y}</option>
             ))}
           </select>
 
           {initialMode === 'monthly' && (
             <select
               className="select"
-              style={{ width: 'auto', minWidth: 120, minHeight: 36 }}
+              style={{ width: 'auto', minWidth: 118, minHeight: 32, height: 32 }}
               value={month}
               aria-label={tr('month')}
               onChange={(e) => {
@@ -299,13 +269,18 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
             </select>
           )}
 
-          {initialMode !== 'trends' && (
-            <a href={exportUrl} className="btn btn-secondary btn-sm" style={{ height: 36 }}>
-              <Download size={15} />
-              <span>{tr('exportExcel')}</span>
-            </a>
+          {data && (
+            <span className="subbar-meta num">
+              <Calendar size={13} />
+              {data.range.from} → {data.range.to} · {formatNumber(data.availability.working_days)} {tr('workingDays')}
+            </span>
           )}
         </div>
+
+        <a href={exportUrl} className="btn btn-secondary btn-sm">
+          <Download size={14} />
+          <span>{tr('exportExcel')}</span>
+        </a>
       </div>
 
       {error && (
@@ -318,173 +293,299 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
       )}
 
       {loading && (
-        <div className="card card-body" style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
+        <div className="card card-body" style={{ textAlign: 'center', padding: 56, color: 'var(--text-muted)' }}>
           {tr('loading')}
         </div>
       )}
 
-      {/* TRENDS MODE */}
-      {!loading && initialMode === 'trends' && trendData && (
-        <div className="charts-grid">
-          <div className="card">
-            <div className="card-header">
-              <h2 className="card-title">
-                {tr('mttr')} ({tr('minUnit')}) — {year}
-              </h2>
-              <span className="chip chip-minor num">UTD: {formatNumber(trendData.up_to_date.mttr, 1)}</span>
-            </div>
-            <div className="card-body" style={{ height: 310 }} dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={trendData.months}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="month_name_ar" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip />
-                  <Bar dataKey="mttr" name="MTTR" fill="var(--chart-mttr)" radius={[5, 5, 0, 0]} maxBarSize={36} />
-                  {trendData.up_to_date.mttr !== null && (
-                    <ReferenceLine
-                      y={trendData.up_to_date.mttr}
-                      stroke="var(--danger-600)"
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                      label={{ value: `UTD ${trendData.up_to_date.mttr}`, position: 'insideTopRight', fontSize: 11 }}
-                    />
-                  )}
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <h2 className="card-title">
-                {tr('mtbf')} ({tr('minUnit')}) — {year}
-              </h2>
-              <span className="chip chip-neutral num">UTD: {formatNumber(trendData.up_to_date.mtbf, 0)}</span>
-            </div>
-            <div className="card-body" style={{ height: 310 }} dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={trendData.months}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="month_name_ar" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip />
-                  <Bar dataKey="mtbf" name="MTBF" fill="var(--chart-mtbf)" radius={[5, 5, 0, 0]} maxBarSize={36} />
-                  {trendData.up_to_date.mtbf !== null && (
-                    <ReferenceLine
-                      y={trendData.up_to_date.mtbf}
-                      stroke="var(--primary-600)"
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                      label={{ value: `UTD ${formatNumber(trendData.up_to_date.mtbf, 0)}`, position: 'insideTopRight', fontSize: 11 }}
-                    />
-                  )}
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+      {!loading && data && data.overall.total_count === 0 && (
+        <div className="card empty-state">
+          <p style={{ margin: 0, fontWeight: 600 }}>{tr('noData')}</p>
+          <button className="btn btn-primary btn-sm" onClick={() => navigate('/breakdowns/new')}>
+            <Plus size={15} />
+            <span>{tr('addBreakdown')}</span>
+          </button>
         </div>
       )}
 
-      {/* UP-TO-DATE / MONTHLY MODE */}
-      {!loading && initialMode !== 'trends' && data && (
-        <>
-          {/* 4 Executive Hero KPI Cards */}
-          <div className="kpi-grid-4">
-            <div className="kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">{tr('totalBreakdowns')}</span>
-                <span className="kpi-icon">
-                  <Activity size={16} />
+      {/* Sypher 2-Column Asymmetric Bento Dashboard */}
+      {!loading && data && data.overall.total_count > 0 && (
+        <div className="bento-2col">
+          {/* COLUMN 1: Performance Strip + Monthly Line Trend + Breakdown By Category */}
+          <div className="bento-stack">
+            {/* 1. Performance Card (3 inline micro-visualized KPIs) */}
+            <section className="card">
+              <div className="card-header-borderless">
+                <h2 className="card-title">{lang === 'ar' ? 'ملخص الأداء التشغيلي' : 'Maintenance Performance'}</h2>
+                <span className="field-hint num">
+                  MTTR: <strong>{formatNumber(data.overall.mttr.minor_only, 1)}</strong> · MTBF:{' '}
+                  <strong>{formatNumber(data.overall.mtbf.minor_only, 0)}</strong>
                 </span>
               </div>
-              <div className="kpi-value num">{formatNumber(data.overall.total_count)}</div>
-              <div className="kpi-sub">
-                <span>
-                  {tr('minor')}: <strong className="num">{formatNumber(data.overall.minor.count)}</strong>
-                </span>
-                <span style={{ color: data.overall.major.count > 0 ? 'var(--danger-600)' : undefined }}>
-                  Major: <strong className="num">{formatNumber(data.overall.major.count)}</strong>
-                </span>
-              </div>
-            </div>
 
-            <div className="kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">{tr('repairTime')} (Minor)</span>
-                <span className="kpi-icon neutral">
-                  <Clock size={16} />
-                </span>
-              </div>
-              <div className="kpi-value num">
-                {formatDurationParts(data.overall.repair_time.minor_only, lang).primary}
-              </div>
-              <div className="kpi-sub num">
-                <span>{formatDurationParts(data.overall.repair_time.minor_only, lang).secondary || '—'}</span>
-                <span>
-                  MTTR: <strong>{formatNumber(data.overall.mttr.minor_only, 1)}</strong>
-                </span>
-              </div>
-            </div>
+              <div className="perf-strip">
+                {/* Metric 1: Equipment Availability + Equalizer Vertical Bars */}
+                <div className="perf-metric">
+                  <span className="perf-label">{lang === 'ar' ? 'جاهزية التشغيل' : 'AVAILABILITY'}</span>
+                  <div className="perf-val-row">
+                    <span className="perf-val num">{availabilityPct.toFixed(1)}%</span>
+                  </div>
+                  <div className="eq-bars" aria-hidden="true">
+                    {Array.from({ length: 22 }, (_, i) => {
+                      const threshold = (i + 1) * (100 / 22);
+                      const filled = availabilityPct >= threshold;
+                      const height = 45 + ((i * 19) % 55);
+                      return (
+                        <span
+                          key={i}
+                          className={`eq-bar ${filled ? (i < 6 ? 'lime' : 'filled') : ''}`}
+                          style={{ height: `${height}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <div className="kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">{tr('mtbf')}</span>
-                <span className="kpi-icon">
-                  <AlertOctagon size={16} />
-                </span>
-              </div>
-              <div className="kpi-value num">
-                {data.overall.mtbf.minor_only !== null
-                  ? `${formatNumber(data.overall.mtbf.minor_only, 0)} ${tr('minUnit')}`
-                  : '–'}
-              </div>
-              <div className="kpi-sub num">
-                <span>{formatDurationParts(data.overall.mtbf.minor_only, lang).secondary || '—'}</span>
-                <span>{lang === 'ar' ? 'متوسط بين الأعطال' : 'Mean time between'}</span>
-              </div>
-            </div>
+                {/* Metric 2: Normal (Minor) Rate + Gradient Bar */}
+                <div className="perf-metric">
+                  <span className="perf-label">{lang === 'ar' ? 'نسبة الأعطال العادية' : 'NORMAL (MINOR) RATE'}</span>
+                  <div className="perf-val-row">
+                    <span className="perf-val num">{minorRatePct.toFixed(1)}%</span>
+                  </div>
+                  <div className="grad-bar-track">
+                    <div className="grad-bar-fill" style={{ width: `${minorRatePct}%` }} />
+                  </div>
+                </div>
 
-            <div className="kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">{tr('prodEffectYes')}</span>
-                <span className="kpi-icon warning">
-                  <Factory size={16} />
-                </span>
+                {/* Metric 3: Total Breakdowns + Mini Sparkline */}
+                <div className="perf-metric">
+                  <span className="perf-label">{tr('totalBreakdowns')}</span>
+                  <div className="perf-val-row">
+                    <span className="perf-val num">{formatNumber(data.overall.total_count)}</span>
+                    {data.overall.major.count > 0 && (
+                      <span className="perf-delta danger num">
+                        {data.overall.major.count} Major
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ height: 32, width: '100%' }} dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={sparklineData}>
+                        <Area
+                          type="monotone"
+                          dataKey="total_count"
+                          stroke="var(--viz-emerald)"
+                          strokeWidth={1.8}
+                          fill="var(--viz-emerald)"
+                          fillOpacity={0.12}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
               </div>
-              <div className="kpi-value num">{formatNumber(data.overall.production_effect.count)}</div>
-              <div className="mini-bar-track">
-                <div
-                  className="mini-bar-fill"
-                  style={{
-                    width: `${Math.min(100, (data.overall.production_effect.share ?? 0) * 100)}%`,
-                    background: 'var(--warning-600)',
-                  }}
-                />
-              </div>
-              <div className="kpi-sub num">
-                <span>{formatPercent(data.overall.production_effect.share)}</span>
-                <span>{formatDurationParts(data.overall.production_effect.duration, lang).primary}</span>
-              </div>
+            </section>
+
+            {/* 2. Monthly Trend Multi-Line Chart (like Sypher's "Revenue and costs") */}
+            {trendData && (
+              <section className="card">
+                <div className="card-header-borderless">
+                  <h2 className="card-title">
+                    {lang === 'ar' ? `اتجاه الأعطال ومتوسط الإصلاح (${year})` : `Monthly Trend & MTTR (${year})`}
+                  </h2>
+                  <div style={{ display: 'flex', gap: 14, fontSize: 12 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span className="cat-dot" style={{ background: 'var(--viz-emerald)' }} />
+                      {tr('minor')}
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span className="cat-dot" style={{ background: 'var(--viz-charcoal)' }} />
+                      MTTR
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span className="cat-dot" style={{ background: 'var(--viz-rose)' }} />
+                      Major
+                    </span>
+                  </div>
+                </div>
+                <div className="card-body" style={{ height: 245, paddingTop: 6 }} dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={trendData.months} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                      <XAxis dataKey="month_name_ar" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
+                      <Tooltip
+                        contentStyle={{
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 10,
+                          boxShadow: 'var(--shadow-2)',
+                          fontSize: 12,
+                        }}
+                      />
+                      <Line type="monotone" dataKey="mttr" name="MTTR (min)" stroke="var(--viz-charcoal)" strokeWidth={2} dot={{ r: 2.5 }} />
+                      <Line type="monotone" dataKey="minor_count" name="Minor" stroke="var(--viz-emerald)" strokeWidth={2} dot={{ r: 2.5 }} />
+                      <Line type="monotone" dataKey="major_count" name="Major" stroke="var(--viz-rose)" strokeWidth={1.8} dot={{ r: 2.5 }} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </section>
+            )}
+
+            {/* 3. Bottom Sub-row: Downtime by Category (Sypher "Costs by category") + Production Impact */}
+            <div className="bento-sub-2col">
+              <section className="card card-body">
+                <h3 className="card-title" style={{ marginBottom: 12 }}>
+                  {lang === 'ar' ? 'وقت الإصلاح حسب المجموعة' : 'Repair Time by Group'}
+                </h3>
+                <div className="seg-bar">
+                  {topCategories.map((c, idx) => (
+                    <span
+                      key={c.group_id ?? idx}
+                      style={{
+                        flex: Math.max(1, c.repair_time.minor_only),
+                        background: CAT_COLORS[idx % CAT_COLORS.length],
+                      }}
+                    />
+                  ))}
+                </div>
+                <div className="cat-list">
+                  {topCategories.map((c, idx) => (
+                    <div key={c.group_id ?? idx} className="cat-row" onClick={() => handleRowClick(c)}>
+                      <span className="cat-name">
+                        <span className="cat-dot" style={{ background: CAT_COLORS[idx % CAT_COLORS.length] }} />
+                        <span dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {c.group_label}
+                        </span>
+                      </span>
+                      <span className="cat-vals num">
+                        <strong>{formatNumber(c.repair_time.minor_only)}</strong>
+                        <span className="field-hint" style={{ minWidth: 38, textAlign: 'end' }}>
+                          {formatPercent(c.repair_time.share)}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="card card-body">
+                <h3 className="card-title" style={{ marginBottom: 12 }}>
+                  {lang === 'ar' ? 'تأثير الأعطال على الإنتاج' : 'Production Impact'}
+                </h3>
+                <div className="seg-bar">
+                  <span
+                    style={{
+                      flex: Math.max(1, data.overall.no_production_effect.count),
+                      background: 'var(--viz-emerald)',
+                    }}
+                  />
+                  {data.overall.production_effect.count > 0 && (
+                    <span
+                      style={{
+                        flex: data.overall.production_effect.count,
+                        background: 'var(--viz-amber)',
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="cat-list">
+                  <div className="cat-row" onClick={() => navigate(`/breakdowns?production_effect=true&from=${data.range.from}&to=${data.range.to}`)}>
+                    <span className="cat-name">
+                      <span className="cat-dot" style={{ background: 'var(--viz-amber)' }} />
+                      <span>{tr('prodEffectYes')}</span>
+                    </span>
+                    <span className="cat-vals num">
+                      <strong>{data.overall.production_effect.count}</strong>
+                      <span className="field-hint">{formatPercent(data.overall.production_effect.share)}</span>
+                    </span>
+                  </div>
+                  <div className="cat-row" onClick={() => navigate(`/breakdowns?production_effect=false&from=${data.range.from}&to=${data.range.to}`)}>
+                    <span className="cat-name">
+                      <span className="cat-dot" style={{ background: 'var(--viz-emerald)' }} />
+                      <span>{tr('noProdEffect')}</span>
+                    </span>
+                    <span className="cat-vals num">
+                      <strong>{data.overall.no_production_effect.count}</strong>
+                      <span className="field-hint">{formatPercent(data.overall.no_production_effect.share)}</span>
+                    </span>
+                  </div>
+                  <div className="cat-row" style={{ cursor: 'default', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                    <span className="field-hint">{lang === 'ar' ? 'مدة التوقف المؤثرة' : 'Affected Duration'}</span>
+                    <strong className="num">
+                      {formatDurationParts(data.overall.production_effect.duration, lang).primary}
+                    </strong>
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
 
-          {data.overall.total_count === 0 ? (
-            <div className="card empty-state">
-              <p style={{ margin: 0, fontWeight: 600 }}>{tr('noData')}</p>
-              <button className="btn btn-primary btn-sm" onClick={() => navigate('/breakdowns/new')}>
-                <Plus size={15} />
-                <span>{tr('addBreakdown')}</span>
-              </button>
+          {/* COLUMN 2: Full-Height Analytical Table Panel (like Sypher's "Invoices") */}
+          <section className="card">
+            <div className="card-header-borderless">
+              <h2 className="card-title">{lang === 'ar' ? 'تحليل المجموعات' : 'Breakdown Breakdowns'}</h2>
+              <div className="segmented">
+                <button className={viewMode === 'summary' ? 'active' : ''} onClick={() => setViewMode('summary')}>
+                  {tr('summaryView')}
+                </button>
+                <button className={viewMode === 'full' ? 'active' : ''} onClick={() => setViewMode('full')}>
+                  16
+                </button>
+              </div>
             </div>
-          ) : (
-            <>
-              {/* Grouping Selector + Insights Row */}
-              <div className="group-pills" role="tablist">
+
+            {/* 3-Column Summary Strip + Thin Segmented Underline Bar */}
+            <div className="seg-summary-3">
+              <div className="seg-col">
+                <span className="seg-col-label">{tr('repairTime')} (Minor)</span>
+                <span className="seg-col-val num">
+                  {formatNumber(data.overall.repair_time.minor_only)} <small style={{ fontSize: 12, fontWeight: 500 }}>{tr('minUnit')}</small>
+                </span>
+                <span className="seg-col-pct num">{formatPercent(data.overall.minor.share)}</span>
+              </div>
+              <div className="seg-col">
+                <span className="seg-col-label">{tr('major')}</span>
+                <span className="seg-col-val num">
+                  {formatNumber(data.overall.major.duration)} <small style={{ fontSize: 12, fontWeight: 500 }}>{tr('minUnit')}</small>
+                </span>
+                <span className="seg-col-pct num">{data.overall.major.count} ({formatPercent(data.overall.major.share)})</span>
+              </div>
+              <div className="seg-col">
+                <span className="seg-col-label">{tr('prodEffectYes')}</span>
+                <span className="seg-col-val num">{formatNumber(data.overall.production_effect.count)}</span>
+                <span className="seg-col-pct num">{formatPercent(data.overall.production_effect.share)}</span>
+              </div>
+            </div>
+
+            <div style={{ paddingInline: 20, marginBottom: 14 }}>
+              <div className="seg-bar">
+                <span style={{ flex: Math.max(1, data.overall.minor.duration), background: 'var(--viz-emerald)' }} />
+                {data.overall.major.duration > 0 && (
+                  <span style={{ flex: data.overall.major.duration, background: 'var(--viz-lime)' }} />
+                )}
+                {data.overall.production_effect.duration > 0 && (
+                  <span style={{ flex: data.overall.production_effect.duration, background: 'var(--viz-slate)' }} />
+                )}
+              </div>
+            </div>
+
+            {/* Pill Tabs + Search Row */}
+            <div
+              style={{
+                padding: '0 20px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div className="pill-tabs" role="tablist">
                 {GROUPS.map((g) => (
                   <button
                     key={g.key}
-                    className={`group-pill ${groupBy === g.key ? 'active' : ''}`}
+                    className={`pill-tab ${groupBy === g.key ? 'active' : ''}`}
                     onClick={() => {
                       setGroupBy(g.key);
                       setSearchText('');
@@ -499,338 +600,171 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                 ))}
               </div>
 
-              {groupBy !== 'overall' && chartData.length > 0 && (
-                <div className="insights-grid">
-                  {/* Left: Ranked Bar Chart */}
-                  <div className="card">
-                    <div className="card-header">
-                      <h2 className="card-title">
-                        {lang === 'ar' ? 'أعلى المجموعات في وقت الإصلاح (دقيقة)' : 'Top Groups by Repair Time (min)'}
-                      </h2>
-                      <span className="field-hint">
-                        {lang === 'ar' ? 'أعلى 7 مجموعات' : 'Top 7'}
-                      </span>
-                    </div>
-                    <div className="card-body" style={{ height: 265 }} dir="ltr">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                          <XAxis type="number" tick={{ fontSize: 12 }} />
-                          <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 12 }} />
-                          <Tooltip />
-                          <Bar
-                            dataKey="repairTime"
-                            fill="var(--chart-mttr)"
-                            name={tr('repairTime')}
-                            radius={[0, 6, 6, 0]}
-                            barSize={18}
-                          />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  {/* Right: Breakdown Composition & Impact */}
-                  <div className="card">
-                    <div className="card-header">
-                      <h2 className="card-title">
-                        {lang === 'ar' ? 'توزيع الأعطال (Major / Minor)' : 'Breakdown Split'}
-                      </h2>
-                    </div>
-                    <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      <div style={{ height: 155 }} dir="ltr">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie
-                              data={pieData}
-                              dataKey="value"
-                              nameKey="name"
-                              innerRadius={44}
-                              outerRadius={68}
-                              paddingAngle={3}
-                            >
-                              {pieData.map((entry) => (
-                                <Cell key={entry.name} fill={entry.color} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span style={{ color: 'var(--text-muted)' }}>{tr('major')}</span>
-                          <strong className="num" style={{ color: 'var(--danger-600)' }}>
-                            {data.overall.major.count} ({formatPercent(data.overall.major.share)}) ·{' '}
-                            {formatDurationParts(data.overall.major.duration, lang).primary}
-                          </strong>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span style={{ color: 'var(--text-muted)' }}>{tr('minor')}</span>
-                          <strong className="num">
-                            {data.overall.minor.count} ({formatPercent(data.overall.minor.share)}) ·{' '}
-                            {formatDurationParts(data.overall.minor.duration, lang).primary}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    className="input"
+                    style={{ minHeight: 30, height: 30, width: 150, paddingInlineStart: 28, fontSize: 12.5 }}
+                    placeholder={tr('search')}
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                  />
+                  <Search
+                    size={13}
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      insetInlineStart: 9,
+                      transform: 'translateY(-50%)',
+                      color: 'var(--text-muted)',
+                      pointerEvents: 'none',
+                    }}
+                  />
                 </div>
-              )}
-
-              {/* Measures Table Card */}
-              <div className="card">
-                <div className="card-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <div className="segmented">
-                      <button className={viewMode === 'summary' ? 'active' : ''} onClick={() => setViewMode('summary')}>
-                        {tr('summaryView')}
-                      </button>
-                      <button className={viewMode === 'full' ? 'active' : ''} onClick={() => setViewMode('full')}>
-                        {tr('fullView')}
-                      </button>
-                    </div>
-
-                    {groupBy !== 'overall' && (
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setHideEmpty((h) => !h)}
-                        title={hideEmpty ? tr('showAll') : tr('hideEmpty')}
-                      >
-                        {hideEmpty ? <Eye size={14} /> : <EyeOff size={14} />}
-                        <span>{hideEmpty ? tr('showAll') : tr('hideEmpty')}</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    {data.rows.length > 8 && (
-                      <input
-                        className="input"
-                        style={{ minHeight: 34, width: 200 }}
-                        placeholder={tr('search')}
-                        value={searchText}
-                        onChange={(e) => setSearchText(e.target.value)}
-                      />
-                    )}
-                    <span
-                      className="field-hint"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                      title={
-                        lang === 'ar'
-                          ? 'وقت الإصلاح و MTTR و MTBF محسوبة على الأعطال العادية (Minor) كما في شيت الإكسيل'
-                          : 'Repair Time, MTTR & MTBF are computed on Minor breakdowns as in the workbook'
-                      }
-                    >
-                      <Info size={14} />
-                      <span>Minor basis</span>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Desktop Table */}
-                <div className="table-wrap desktop-table-wrap">
-                  {viewMode === 'summary' ? (
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th className="sticky-col">{tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}</th>
-                          <th className="num-col">{tr('repairTime')}</th>
-                          <th className="num-col">{tr('mttr')}</th>
-                          <th className="num-col">{tr('mtbf')}</th>
-                          <th className="num-col">{tr('major')}</th>
-                          <th className="num-col">{tr('minor')}</th>
-                          <th className="num-col">{tr('prodEffectYes')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredRows.map((row) => (
-                          <tr
-                            key={row.group_id ?? 'overall'}
-                            className={groupBy !== 'overall' ? 'clickable' : ''}
-                            onClick={() => handleRowClick(row)}
-                          >
-                            <td className="sticky-col" style={{ fontWeight: 600 }}>
-                              <span dir="auto">{row.group_label}</span>
-                              {!row.is_active && (
-                                <span className="chip chip-neutral" style={{ marginInlineStart: 6, height: 20, fontSize: 11 }}>
-                                  {tr('inactive')}
-                                </span>
-                              )}
-                            </td>
-                            <td className="num-col num" title={formatDurationParts(row.repair_time.minor_only, lang).secondary}>
-                              <div className="inline-bar-wrap">
-                                <span style={{ fontWeight: 600 }}>{formatNumber(row.repair_time.minor_only)}</span>
-                                <div className="inline-bar">
-                                  <span style={{ width: `${Math.round((row.repair_time.minor_only / maxRepairTime) * 100)}%` }} />
-                                </div>
-                              </div>
-                            </td>
-                            <td className="num-col num">{formatNumber(row.mttr.minor_only, 1)}</td>
-                            <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
-                            <td className="num-col num">
-                              {row.major.count > 0 ? (
-                                <span style={{ fontWeight: 600, color: 'var(--danger-600)' }}>
-                                  {row.major.count} ({formatNumber(row.major.duration)})
-                                </span>
-                              ) : (
-                                <span style={{ color: 'var(--text-muted)' }}>–</span>
-                              )}
-                            </td>
-                            <td className="num-col num">
-                              {row.minor.count > 0 ? `${row.minor.count} (${formatNumber(row.minor.duration)})` : '–'}
-                            </td>
-                            <td className="num-col num">
-                              {row.production_effect.count > 0 ? (
-                                <span>
-                                  <strong>{row.production_effect.count}</strong>{' '}
-                                  <span style={{ color: 'var(--text-muted)' }}>
-                                    ({formatPercent(row.production_effect.share)})
-                                  </span>
-                                </span>
-                              ) : (
-                                <span style={{ color: 'var(--text-muted)' }}>–</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      {groupBy !== 'overall' && (
-                        <tfoot>
-                          <tr>
-                            <td className="sticky-col">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
-                            <td className="num-col num">{formatNumber(data.totals.repair_time_minor_only)}</td>
-                            <td className="num-col num">{formatNumber(data.totals.mttr_minor_only, 1)}</td>
-                            <td className="num-col num">{formatNumber(data.totals.mtbf_minor_only, 0)}</td>
-                            <td className="num-col num">
-                              {data.totals.major.count} ({formatNumber(data.totals.major.duration)})
-                            </td>
-                            <td className="num-col num">
-                              {data.totals.minor.count} ({formatNumber(data.totals.minor.duration)})
-                            </td>
-                            <td className="num-col num">
-                              {data.totals.production_effect.count} ({formatPercent(data.totals.production_effect.share)})
-                            </td>
-                          </tr>
-                        </tfoot>
-                      )}
-                    </table>
-                  ) : (
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th rowSpan={2} className="sticky-col">
-                            {tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}
-                          </th>
-                          <th colSpan={4} style={{ textAlign: 'center', borderInlineStart: '1px solid var(--border)' }}>
-                            General
-                          </th>
-                          <th colSpan={3} style={{ textAlign: 'center', borderInlineStart: '1px solid var(--border)' }}>
-                            Major
-                          </th>
-                          <th colSpan={3} style={{ textAlign: 'center', borderInlineStart: '1px solid var(--border)' }}>
-                            Normal (Minor)
-                          </th>
-                          <th colSpan={3} style={{ textAlign: 'center', borderInlineStart: '1px solid var(--border)' }}>
-                            Affect Production
-                          </th>
-                          <th colSpan={3} style={{ textAlign: 'center', borderInlineStart: '1px solid var(--border)' }}>
-                            No Effect
-                          </th>
-                        </tr>
-                        <tr>
-                          <th className="num-col">Repair</th>
-                          <th className="num-col">%</th>
-                          <th className="num-col">MTTR</th>
-                          <th className="num-col">MTBF</th>
-                          <th className="num-col">Dur</th>
-                          <th className="num-col">No.</th>
-                          <th className="num-col">%</th>
-                          <th className="num-col">Dur</th>
-                          <th className="num-col">No.</th>
-                          <th className="num-col">%</th>
-                          <th className="num-col">Dur</th>
-                          <th className="num-col">No.</th>
-                          <th className="num-col">%</th>
-                          <th className="num-col">Dur</th>
-                          <th className="num-col">No.</th>
-                          <th className="num-col">%</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredRows.map((row) => (
-                          <tr
-                            key={row.group_id ?? 'overall'}
-                            className={groupBy !== 'overall' ? 'clickable' : ''}
-                            onClick={() => handleRowClick(row)}
-                          >
-                            <td className="sticky-col" style={{ fontWeight: 600 }}>
-                              <span dir="auto">{row.group_label}</span>
-                            </td>
-                            <td className="num-col num">{formatNumber(row.repair_time.minor_only)}</td>
-                            <td className="num-col num">{formatPercent(row.repair_time.share)}</td>
-                            <td className="num-col num">{formatNumber(row.mttr.minor_only, 1)}</td>
-                            <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
-                            <td className="num-col num">{formatNumber(row.major.duration)}</td>
-                            <td className="num-col num">{formatNumber(row.major.count)}</td>
-                            <td className="num-col num">{formatPercent(row.major.share)}</td>
-                            <td className="num-col num">{formatNumber(row.minor.duration)}</td>
-                            <td className="num-col num">{formatNumber(row.minor.count)}</td>
-                            <td className="num-col num">{formatPercent(row.minor.share)}</td>
-                            <td className="num-col num">{formatNumber(row.production_effect.duration)}</td>
-                            <td className="num-col num">{formatNumber(row.production_effect.count)}</td>
-                            <td className="num-col num">{formatPercent(row.production_effect.share)}</td>
-                            <td className="num-col num">{formatNumber(row.no_production_effect.duration)}</td>
-                            <td className="num-col num">{formatNumber(row.no_production_effect.count)}</td>
-                            <td className="num-col num">{formatPercent(row.no_production_effect.share)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-
-                {/* Mobile Cards View */}
-                <div className="mobile-cards" style={{ padding: 12 }}>
-                  {filteredRows.map((row) => (
-                    <div key={row.group_id ?? 'overall'} className="mobile-card" onClick={() => handleRowClick(row)}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <strong dir="auto">{row.group_label}</strong>
-                        <span className="chip chip-neutral num">
-                          {row.total_count} {tr('breakdownsCount')}
-                        </span>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12 }}>
-                        <div>
-                          <div style={{ color: 'var(--text-muted)' }}>{tr('repairTime')}</div>
-                          <div className="num" style={{ fontWeight: 700 }}>{formatNumber(row.repair_time.minor_only)}</div>
-                        </div>
-                        <div>
-                          <div style={{ color: 'var(--text-muted)' }}>{tr('mttr')}</div>
-                          <div className="num" style={{ fontWeight: 700 }}>{formatNumber(row.mttr.minor_only, 1)}</div>
-                        </div>
-                        <div>
-                          <div style={{ color: 'var(--text-muted)' }}>{tr('mtbf')}</div>
-                          <div className="num" style={{ fontWeight: 700 }}>{formatNumber(row.mtbf.minor_only, 0)}</div>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {row.major.count > 0 && <span className="chip chip-major num">Major: {row.major.count}</span>}
-                        {row.production_effect.count > 0 && (
-                          <span className="chip chip-warning num">
-                            {tr('prodEffectYes')}: {row.production_effect.count}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <button
+                  className="icon-btn"
+                  style={{ width: 30, height: 30 }}
+                  onClick={() => setHideEmpty((h) => !h)}
+                  title={hideEmpty ? tr('showAll') : tr('hideEmpty')}
+                >
+                  {hideEmpty ? <Eye size={14} /> : <EyeOff size={14} />}
+                </button>
               </div>
-            </>
-          )}
-        </>
+            </div>
+
+            {/* Desktop Clean Table */}
+            <div className="table-wrap desktop-table-wrap">
+              {viewMode === 'summary' ? (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="sticky-col">{tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}</th>
+                      <th className="num-col">{tr('repairTime')}</th>
+                      <th className="num-col">MTTR</th>
+                      <th className="num-col">MTBF</th>
+                      <th className="num-col">Major</th>
+                      <th className="num-col">{tr('prodEffectYes')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRows.map((row) => (
+                      <tr key={row.group_id ?? 'overall'} className="clickable" onClick={() => handleRowClick(row)}>
+                        <td className="sticky-col">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                            <span className="row-avatar">{row.group_label.trim().charAt(0)}</span>
+                            <span dir="auto" style={{ fontWeight: 600 }}>{row.group_label}</span>
+                          </div>
+                        </td>
+                        <td className="num-col num" style={{ fontWeight: 600 }}>
+                          {formatNumber(row.repair_time.minor_only)}
+                        </td>
+                        <td className="num-col num">{formatNumber(row.mttr.minor_only, 1)}</td>
+                        <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
+                        <td className="num-col num">
+                          {row.major.count > 0 ? (
+                            <span style={{ color: 'var(--viz-rose)', fontWeight: 600 }}>{row.major.count}</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>–</span>
+                          )}
+                        </td>
+                        <td className="num-col num">
+                          {row.production_effect.count > 0 ? (
+                            <span>{row.production_effect.count}</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>–</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td className="sticky-col">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                      <td className="num-col num">{formatNumber(data.totals.repair_time_minor_only)}</td>
+                      <td className="num-col num">{formatNumber(data.totals.mttr_minor_only, 1)}</td>
+                      <td className="num-col num">{formatNumber(data.totals.mtbf_minor_only, 0)}</td>
+                      <td className="num-col num">{data.totals.major.count}</td>
+                      <td className="num-col num">{data.totals.production_effect.count}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="sticky-col">{tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}</th>
+                      <th className="num-col">Repair</th>
+                      <th className="num-col">%</th>
+                      <th className="num-col">MTTR</th>
+                      <th className="num-col">MTBF</th>
+                      <th className="num-col">Maj Dur</th>
+                      <th className="num-col">Maj #</th>
+                      <th className="num-col">Maj %</th>
+                      <th className="num-col">Min Dur</th>
+                      <th className="num-col">Min #</th>
+                      <th className="num-col">Min %</th>
+                      <th className="num-col">Prod Dur</th>
+                      <th className="num-col">Prod #</th>
+                      <th className="num-col">Prod %</th>
+                      <th className="num-col">NoEff Dur</th>
+                      <th className="num-col">NoEff #</th>
+                      <th className="num-col">NoEff %</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRows.map((row) => (
+                      <tr key={row.group_id ?? 'overall'} className="clickable" onClick={() => handleRowClick(row)}>
+                        <td className="sticky-col" style={{ fontWeight: 600 }} dir="auto">{row.group_label}</td>
+                        <td className="num-col num">{formatNumber(row.repair_time.minor_only)}</td>
+                        <td className="num-col num">{formatPercent(row.repair_time.share)}</td>
+                        <td className="num-col num">{formatNumber(row.mttr.minor_only, 1)}</td>
+                        <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
+                        <td className="num-col num">{formatNumber(row.major.duration)}</td>
+                        <td className="num-col num">{formatNumber(row.major.count)}</td>
+                        <td className="num-col num">{formatPercent(row.major.share)}</td>
+                        <td className="num-col num">{formatNumber(row.minor.duration)}</td>
+                        <td className="num-col num">{formatNumber(row.minor.count)}</td>
+                        <td className="num-col num">{formatPercent(row.minor.share)}</td>
+                        <td className="num-col num">{formatNumber(row.production_effect.duration)}</td>
+                        <td className="num-col num">{formatNumber(row.production_effect.count)}</td>
+                        <td className="num-col num">{formatPercent(row.production_effect.share)}</td>
+                        <td className="num-col num">{formatNumber(row.no_production_effect.duration)}</td>
+                        <td className="num-col num">{formatNumber(row.no_production_effect.count)}</td>
+                        <td className="num-col num">{formatPercent(row.no_production_effect.share)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="mobile-cards" style={{ padding: 12 }}>
+              {filteredRows.map((row) => (
+                <div key={row.group_id ?? 'overall'} className="mobile-card" onClick={() => handleRowClick(row)}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong dir="auto">{row.group_label}</strong>
+                    <span className="field-hint num">{row.total_count} {tr('breakdownsCount')}</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12 }}>
+                    <div>
+                      <div className="field-hint">{tr('repairTime')}</div>
+                      <strong className="num">{formatNumber(row.repair_time.minor_only)}</strong>
+                    </div>
+                    <div>
+                      <div className="field-hint">MTTR</div>
+                      <strong className="num">{formatNumber(row.mttr.minor_only, 1)}</strong>
+                    </div>
+                    <div>
+                      <div className="field-hint">MTBF</div>
+                      <strong className="num">{formatNumber(row.mtbf.minor_only, 0)}</strong>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
       )}
     </>
   );
