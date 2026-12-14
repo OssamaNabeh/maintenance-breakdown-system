@@ -589,11 +589,11 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                             <td className="num-col num">{formatNumber(row.mtbf.minor_only, 0)}</td>
                             <td className="num-col num">
                               {row.major.count > 0 ? (
-                                <span className="chip chip-major">
+                                <span style={{ fontWeight: 600, color: 'var(--danger-600)' }}>
                                   {row.major.count} ({formatNumber(row.major.duration)})
                                 </span>
                               ) : (
-                                '–'
+                                <span style={{ color: 'var(--text-muted)' }}>–</span>
                               )}
                             </td>
                             <td className="num-col num">
@@ -601,11 +601,14 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                             </td>
                             <td className="num-col num">
                               {row.production_effect.count > 0 ? (
-                                <span className="chip chip-warning">
-                                  {row.production_effect.count} ({formatPercent(row.production_effect.share)})
+                                <span style={{ fontWeight: 600 }}>
+                                  {row.production_effect.count}{' '}
+                                  <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>
+                                    ({formatPercent(row.production_effect.share)})
+                                  </span>
                                 </span>
                               ) : (
-                                '–'
+                                <span style={{ color: 'var(--text-muted)' }}>–</span>
                               )}
                             </td>
                           </tr>

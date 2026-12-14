@@ -43,12 +43,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-brand">
-          <span className="sidebar-brand-dot" />
+          <span className="sidebar-brand-mark">M</span>
           <span className="nav-label">{tr('appName')}</span>
           {mobileOpen && (
             <button
               className="icon-btn"
-              style={{ marginInlineStart: 'auto', color: '#fff' }}
+              style={{ marginInlineStart: 'auto' }}
               onClick={closeMobile}
               aria-label={tr('close')}
             >
