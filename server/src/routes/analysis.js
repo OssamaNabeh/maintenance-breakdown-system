@@ -95,7 +95,9 @@ function computeMetrics(groupId, groupLabel, items, availableMinutes, blockTotal
   const totalCnt = minorCnt + majorCnt;
   const totalDur = minorDur + majorDur;
   const mttrMinor = minorCnt > 0 ? round2(minorDur / minorCnt) : null;
+  const mttrMajor = majorCnt > 0 ? round2(majorDur / majorCnt) : null;
   const mtbfMinor = minorCnt > 0 ? round2((availableMinutes - minorDur) / minorCnt) : null;
+  const mtbfMajor = majorCnt > 0 ? round2((availableMinutes - majorDur) / majorCnt) : null;
   const repairShare =
     blockTotalMinorRepair === null
       ? totalCnt > 0
@@ -111,14 +113,15 @@ function computeMetrics(groupId, groupLabel, items, availableMinutes, blockTotal
     is_active: isActive,
     total_count: totalCnt,
     total_duration: totalDur,
-    repair_time: { minor_only: minorDur, share: repairShare },
-    mttr: { minor_only: mttrMinor, all_breakdowns: totalCnt > 0 ? round2(totalDur / totalCnt) : null },
+    repair_time: { minor_only: minorDur, all_breakdowns: totalDur, share: repairShare },
+    mttr: { minor_only: mttrMinor, major_only: mttrMajor, all_breakdowns: totalCnt > 0 ? round2(totalDur / totalCnt) : null },
     mtbf: {
       minor_only: mtbfMinor,
+      major_only: mtbfMajor,
       all_breakdowns: totalCnt > 0 ? round2((availableMinutes - totalDur) / totalCnt) : null,
     },
-    major: { duration: majorDur, count: majorCnt, share: totalCnt > 0 ? round4(majorCnt / totalCnt) : null },
-    minor: { duration: minorDur, count: minorCnt, share: totalCnt > 0 ? round4(minorCnt / totalCnt) : null },
+    major: { duration: majorDur, count: majorCnt, mttr: mttrMajor, mtbf: mtbfMajor, share: totalCnt > 0 ? round4(majorCnt / totalCnt) : null },
+    minor: { duration: minorDur, count: minorCnt, mttr: mttrMinor, mtbf: mtbfMinor, share: totalCnt > 0 ? round4(minorCnt / totalCnt) : null },
     production_effect: { duration: prodYesDur, count: prodYesCnt, share: totalCnt > 0 ? round4(prodYesCnt / totalCnt) : null },
     no_production_effect: { duration: prodNoDur, count: prodNoCnt, share: totalCnt > 0 ? round4(prodNoCnt / totalCnt) : null },
   };
@@ -170,25 +173,63 @@ export function createAnalysisRouter(db) {
 
   router.get('/up-to-date', async (req, res, next) => {
     try {
-      const year = Number(req.query.year) || new Date().getFullYear();
+      const yearParam = String(req.query.year || '');
+      const isAllTime = yearParam.toLowerCase() === 'all';
       const groupBy = String(req.query.group_by || 'plant');
       const settings = await getSettings(db);
       const today = req.query.as_of ? String(req.query.as_of) : getTodayDateString();
-      const range = getUpToDateRange(year, today);
 
-      const avail = await getAvailableMinutesForUpToDate(db, year, range.from, range.to, settings.hours_per_day);
-      const records = await db.all(
-        `SELECT * FROM breakdowns
-         WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
-        [range.from, range.to]
-      );
+      let range;
+      let avail;
+      let records;
+      let yearOut;
+
+      if (isAllTime) {
+        const bounds = await db.get(
+          `SELECT MIN(breakdown_date) AS min_d, MAX(breakdown_date) AS max_d FROM breakdowns WHERE status = 'active'`
+        );
+        const minYear = bounds?.min_d ? Number(String(bounds.min_d).slice(0, 4)) : new Date().getFullYear();
+        const maxYear = bounds?.max_d ? Number(String(bounds.max_d).slice(0, 4)) : new Date().getFullYear();
+        const currentYear = Number(today.slice(0, 4));
+        const from = `${minYear}-01-01`;
+        const to = maxYear >= currentYear ? today : `${maxYear}-12-31`;
+        range = { from, to, isAllTime: true };
+
+        let totalCalDays = 0;
+        let totalDaysOff = 0;
+        for (let y = minYear; y <= maxYear; y++) {
+          const r = getUpToDateRange(y, today);
+          const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+          totalCalDays += a.calendar_days;
+          totalDaysOff += a.days_off;
+        }
+        const workingDays = Math.max(0, totalCalDays - totalDaysOff);
+        avail = {
+          calendar_days: totalCalDays,
+          days_off: totalDaysOff,
+          working_days: workingDays,
+          available_minutes: Math.round(workingDays * settings.hours_per_day * 60),
+        };
+        records = await db.all(`SELECT * FROM breakdowns WHERE status = 'active'`);
+        yearOut = 'all';
+      } else {
+        const year = Number(yearParam) || new Date().getFullYear();
+        range = getUpToDateRange(year, today);
+        avail = await getAvailableMinutesForUpToDate(db, year, range.from, range.to, settings.hours_per_day);
+        records = await db.all(
+          `SELECT * FROM breakdowns
+           WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+          [range.from, range.to]
+        );
+        yearOut = year;
+      }
 
       const overall = (await computeBlock(db, records, avail.available_minutes, 'overall', settings)).rows[0];
       const block = await computeBlock(db, records, avail.available_minutes, groupBy, settings);
 
       res.json({
         mode: 'up-to-date',
-        year,
+        year: yearOut,
         range,
         availability: avail,
         group_by: groupBy,
@@ -401,6 +442,257 @@ export function createAnalysisRouter(db) {
           total_count: utdMetrics.total_count,
         },
         months,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Compare endpoint: Year vs Year, Per Technician, Per Machine (with separate Major & Minor metrics)
+  router.get('/compare', async (req, res, next) => {
+    try {
+      const mode = String(req.query.mode || 'years'); // 'years' | 'technician' | 'machine'
+      const settings = await getSettings(db);
+      const today = getTodayDateString();
+
+      async function getAvailabilityForPeriod(yearParam, monthParam) {
+        if (String(yearParam).toLowerCase() === 'all') {
+          const bounds = await db.get(
+            `SELECT MIN(breakdown_date) AS min_d, MAX(breakdown_date) AS max_d FROM breakdowns WHERE status = 'active'`
+          );
+          const minYear = bounds?.min_d ? Number(String(bounds.min_d).slice(0, 4)) : new Date().getFullYear();
+          const maxYear = bounds?.max_d ? Number(String(bounds.max_d).slice(0, 4)) : new Date().getFullYear();
+          let totalCal = 0;
+          let totalOff = 0;
+          for (let y = minYear; y <= maxYear; y++) {
+            const r = getUpToDateRange(y, today);
+            const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+            totalCal += a.calendar_days;
+            totalOff += a.days_off;
+          }
+          const wd = Math.max(0, totalCal - totalOff);
+          return {
+            from: `${minYear}-01-01`,
+            to: maxYear >= Number(today.slice(0, 4)) ? today : `${maxYear}-12-31`,
+            available_minutes: Math.round(wd * settings.hours_per_day * 60),
+            working_days: wd,
+          };
+        }
+        const y = Number(yearParam) || new Date().getFullYear();
+        const m = monthParam ? Number(monthParam) : null;
+        if (m && m >= 1 && m <= 12) {
+          const mm = String(m).padStart(2, '0');
+          const cal = getCalendarDays(y, m);
+          const a = await getAvailableMinutesForMonth(db, y, m, settings.hours_per_day);
+          return {
+            from: `${y}-${mm}-01`,
+            to: `${y}-${mm}-${String(cal).padStart(2, '0')}`,
+            available_minutes: a.available_minutes,
+            working_days: a.working_days,
+          };
+        }
+        const r = getUpToDateRange(y, today);
+        const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+        return { from: r.from, to: r.to, available_minutes: a.available_minutes, working_days: a.working_days };
+      }
+
+      if (mode === 'years') {
+        const yearA = Number(req.query.year_a) || new Date().getFullYear() - 1;
+        const yearB = Number(req.query.year_b) || new Date().getFullYear();
+        const month = req.query.month ? Number(req.query.month) : null;
+        const entityType = String(req.query.entity_type || 'overall');
+        const entityId = req.query.entity_id ? Number(req.query.entity_id) : null;
+
+        const extraWhere =
+          entityType !== 'overall' && entityId && GROUP_CONFIG[entityType]
+            ? ` AND ${GROUP_CONFIG[entityType].fk} = ?`
+            : '';
+        const extraParams = extraWhere ? [entityId] : [];
+
+        const periodA = await getAvailabilityForPeriod(yearA, month);
+        const periodB = await getAvailabilityForPeriod(yearB, month);
+
+        const recsA = await db.all(
+          `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+          [periodA.from, periodA.to, ...extraParams]
+        );
+        const recsB = await db.all(
+          `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+          [periodB.from, periodB.to, ...extraParams]
+        );
+
+        const metricsA = computeMetrics(yearA, String(yearA), recsA, periodA.available_minutes, null, settings);
+        const metricsB = computeMetrics(yearB, String(yearB), recsB, periodB.available_minutes, null, settings);
+
+        // Monthly side-by-side series for the two years
+        const allRecsA = month
+          ? await db.all(
+              `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+              [`${yearA}-01-01`, `${yearA}-12-31`, ...extraParams]
+            )
+          : recsA;
+        const allRecsB = month
+          ? await db.all(
+              `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+              [`${yearB}-01-01`, `${yearB}-12-31`, ...extraParams]
+            )
+          : recsB;
+
+        const monthlySeries = [];
+        for (let m = 1; m <= 12; m++) {
+          const mm = String(m).padStart(2, '0');
+          const avA = await getAvailableMinutesForMonth(db, yearA, m, settings.hours_per_day);
+          const avB = await getAvailableMinutesForMonth(db, yearB, m, settings.hours_per_day);
+          const mRecA = allRecsA.filter((r) => String(r.breakdown_date).startsWith(`${yearA}-${mm}`));
+          const mRecB = allRecsB.filter((r) => String(r.breakdown_date).startsWith(`${yearB}-${mm}`));
+          const mA = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecA, avA.available_minutes, null, settings);
+          const mB = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecB, avB.available_minutes, null, settings);
+          monthlySeries.push({
+            month: m,
+            month_name_ar: ARABIC_MONTHS[m - 1],
+            a_count: mA.total_count,
+            b_count: mB.total_count,
+            a_major: mA.major.count,
+            b_major: mB.major.count,
+            a_minor: mA.minor.count,
+            b_minor: mB.minor.count,
+            a_mttr: mA.mttr.minor_only,
+            b_mttr: mB.mttr.minor_only,
+            a_mtbf: mA.mtbf.minor_only,
+            b_mtbf: mB.mtbf.minor_only,
+            a_repair: mA.repair_time.minor_only,
+            b_repair: mB.repair_time.minor_only,
+          });
+        }
+
+        return res.json({
+          mode: 'years',
+          year_a: yearA,
+          year_b: yearB,
+          month,
+          entity_type: entityType,
+          entity_id: entityId,
+          period_a: periodA,
+          period_b: periodB,
+          metrics_a: metricsA,
+          metrics_b: metricsB,
+          monthly_series: monthlySeries,
+        });
+      }
+
+      // Per Technician or Per Machine comparison
+      const cfg = GROUP_CONFIG[mode];
+      if (!cfg) {
+        return res.status(422).json({ error: { code: 'VALIDATION_FAILED', message: 'Invalid compare mode.' } });
+      }
+
+      const yearParam = String(req.query.year || 'all');
+      const monthParam = req.query.month ? Number(req.query.month) : null;
+      const period = await getAvailabilityForPeriod(yearParam, monthParam);
+
+      const rawIds = String(req.query.ids || '')
+        .split(',')
+        .map((x) => Number(x.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+      let entities;
+      if (rawIds.length > 0) {
+        const placeholders = rawIds.map(() => '?').join(',');
+        entities = await db.all(`SELECT id, name, is_active FROM ${cfg.table} WHERE id IN (${placeholders})`, rawIds);
+      } else {
+        // Default: top 5 entities by breakdown count in the selected period
+        entities = await db.all(
+          `SELECT e.id, e.name, e.is_active, COUNT(b.id) AS cnt
+           FROM ${cfg.table} e
+           JOIN breakdowns b ON b.${cfg.fk} = e.id AND b.status = 'active'
+                AND b.breakdown_date >= ? AND b.breakdown_date <= ?
+           GROUP BY e.id, e.name, e.is_active
+           ORDER BY cnt DESC
+           LIMIT 5`,
+          [period.from, period.to]
+        );
+      }
+
+      const allPeriodRecs = await db.all(
+        `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+        [period.from, period.to]
+      );
+
+      let blockMinorTotal = 0;
+      for (const r of allPeriodRecs) {
+        if (classifyBreakdown(Number(r.duration_minutes), settings) === 'Minor') {
+          blockMinorTotal += Number(r.duration_minutes);
+        }
+      }
+
+      // Build entity metrics + breakdown timeline (by year if year=all, else by month 1..12)
+      const yearsInPeriod = Array.from(
+        new Set(allPeriodRecs.map((r) => Number(String(r.breakdown_date).slice(0, 4))).filter(Boolean))
+      ).sort((a, b) => a - b);
+
+      const items = [];
+      for (const e of entities) {
+        const eRecs = allPeriodRecs.filter((r) => Number(r[cfg.fk]) === Number(e.id));
+        const metrics = computeMetrics(
+          e.id,
+          e.name,
+          eRecs,
+          period.available_minutes,
+          blockMinorTotal,
+          settings,
+          Boolean(e.is_active)
+        );
+
+        const timeline = [];
+        if (yearParam.toLowerCase() === 'all') {
+          for (const y of yearsInPeriod) {
+            const yrPeriod = await getAvailabilityForPeriod(y, null);
+            const yRecs = eRecs.filter((r) => String(r.breakdown_date).startsWith(`${y}-`));
+            const ym = computeMetrics(y, String(y), yRecs, yrPeriod.available_minutes, null, settings);
+            timeline.push({
+              label: String(y),
+              total_count: ym.total_count,
+              major_count: ym.major.count,
+              minor_count: ym.minor.count,
+              major_duration: ym.major.duration,
+              minor_duration: ym.minor.duration,
+              mttr: ym.mttr.minor_only,
+              mtbf: ym.mtbf.minor_only,
+            });
+          }
+        } else {
+          const y = Number(yearParam);
+          for (let m = 1; m <= 12; m++) {
+            const mm = String(m).padStart(2, '0');
+            const mAv = await getAvailableMinutesForMonth(db, y, m, settings.hours_per_day);
+            const mRecs = eRecs.filter((r) => String(r.breakdown_date).startsWith(`${y}-${mm}`));
+            const mmMet = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecs, mAv.available_minutes, null, settings);
+            timeline.push({
+              month: m,
+              label: ARABIC_MONTHS[m - 1],
+              total_count: mmMet.total_count,
+              major_count: mmMet.major.count,
+              minor_count: mmMet.minor.count,
+              major_duration: mmMet.major.duration,
+              minor_duration: mmMet.minor.duration,
+              mttr: mmMet.mttr.minor_only,
+              mtbf: mmMet.mtbf.minor_only,
+            });
+          }
+        }
+
+        items.push({
+          ...metrics,
+          timeline,
+        });
+      }
+
+      res.json({
+        mode,
+        year: yearParam,
+        month: monthParam,
+        period,
+        items,
       });
     } catch (err) {
       next(err);

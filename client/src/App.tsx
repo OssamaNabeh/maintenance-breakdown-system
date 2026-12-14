@@ -6,6 +6,7 @@ import { AppShell } from './layouts/AppShell';
 import { AddBreakdownPage } from './pages/AddBreakdownPage';
 import { AnalysisPage } from './pages/AnalysisPage';
 import { BreakdownsPage } from './pages/BreakdownsPage';
+import { ComparePage } from './pages/ComparePage';
 import { DaysOffPage } from './pages/DaysOffPage';
 import { DuplicatesPage } from './pages/DuplicatesPage';
 import { LoginPage } from './pages/LoginPage';
@@ -37,6 +38,7 @@ function AppRoutes() {
           <Route path="/analysis/monthly" element={<AnalysisPage initialMode="monthly" />} />
           <Route path="/analysis/trends" element={<AnalysisPage initialMode="trends" />} />
           <Route path="/analysis/duplicates" element={<DuplicatesPage />} />
+          <Route path="/compare" element={<ComparePage />} />
           <Route path="/breakdowns" element={<BreakdownsPage />} />
           <Route path="/breakdowns/new" element={<AddBreakdownPage />} />
           <Route path="/machines" element={<MachinesPage />} />

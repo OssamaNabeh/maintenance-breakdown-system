@@ -5,6 +5,7 @@ import {
   BarChart3,
   CalendarX,
   Cog,
+  GitCompare,
   Globe,
   Layers,
   LogOut,
@@ -31,6 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const navItems = [
     { to: '/analysis/up-to-date', label: tr('navAnalysis'), icon: BarChart3, customActive: isAnalysisRoute },
+    { to: '/compare', label: tr('navCompare'), icon: GitCompare },
     { to: '/breakdowns', label: tr('navBreakdowns'), icon: AlertTriangle },
     { to: '/analysis/duplicates', label: tr('navDuplicates'), icon: Repeat },
     { to: '/machines', label: tr('navMachines'), icon: Cog },

@@ -75,6 +75,7 @@ interface TrendResponse {
 }
 
 const GROUPS = [
+  { key: 'overall', labelKey: 'allUtilities' },
   { key: 'plant', labelKey: 'plant' },
   { key: 'department', labelKey: 'department' },
   { key: 'machine_type', labelKey: 'machineType' },
@@ -91,7 +92,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [years, setYears] = useState<number[]>([new Date().getFullYear()]);
-  const [year, setYear] = useState<number>(() => Number(searchParams.get('year')) || new Date().getFullYear());
+  const [year, setYear] = useState<string>(() => searchParams.get('year') || String(new Date().getFullYear()));
   const [month, setMonth] = useState<number>(() => Number(searchParams.get('month')) || new Date().getMonth() + 1);
   const [groupBy, setGroupBy] = useState<string>(() => searchParams.get('group') || 'plant');
   const [viewMode, setViewMode] = useState<'summary' | 'full'>('summary');
@@ -110,7 +111,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
         if (res.years?.length) {
           setYears(res.years);
           if (!searchParams.get('year')) {
-            const target = res.default_year || res.years[0];
+            const target = String(res.default_year || res.years[0]);
             if (target && target !== year) setYear(target);
           }
         }
@@ -125,14 +126,15 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
     const load = async () => {
       try {
+        const trendYear = year === 'all' ? years[0] || new Date().getFullYear() : year;
         const analysisPath =
           initialMode === 'monthly'
-            ? `/analysis/monthly?year=${year}&month=${month}&group_by=${groupBy}`
+            ? `/analysis/monthly?year=${trendYear}&month=${month}&group_by=${groupBy}`
             : `/analysis/up-to-date?year=${year}&group_by=${groupBy}`;
 
         const [aRes, tRes] = await Promise.all([
           api.get<AnalysisResponse>(analysisPath),
-          api.get<TrendResponse>(`/analysis/trend?year=${year}&entity_type=overall`),
+          api.get<TrendResponse>(`/analysis/trend?year=${trendYear}&entity_type=overall`),
         ]);
         if (!cancelled) {
           setData(aRes);
@@ -232,20 +234,21 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
           <select
             className="select"
-            style={{ width: 'auto', minWidth: 88, minHeight: 32, height: 32 }}
+            style={{ width: 'auto', minWidth: 112, minHeight: 32, height: 32 }}
             value={year}
             aria-label={tr('year')}
             onChange={(e) => {
-              const y = Number(e.target.value);
+              const y = e.target.value;
               setYear(y);
               setSearchParams((p) => {
-                p.set('year', String(y));
+                p.set('year', y);
                 return p;
               });
             }}
           >
+            {initialMode !== 'monthly' && <option value="all">{tr('allYears')}</option>}
             {years.map((y) => (
-              <option key={y} value={y}>{y}</option>
+              <option key={y} value={String(y)}>{y}</option>
             ))}
           </select>
 
@@ -321,7 +324,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
             {/* 1. Performance Card (3 inline micro-visualized KPIs) */}
             <section className="card">
               <div className="card-header-borderless">
-                <h2 className="card-title">{lang === 'ar' ? 'ملخص الأداء التشغيلي' : 'Maintenance Performance'}</h2>
+                <h2 className="card-title">{tr('allUtilities')}</h2>
                 <span className="field-hint num">
                   MTTR: <strong>{formatNumber(data.overall.mttr.minor_only, 1)}</strong> · MTBF:{' '}
                   <strong>{formatNumber(data.overall.mtbf.minor_only, 0)}</strong>

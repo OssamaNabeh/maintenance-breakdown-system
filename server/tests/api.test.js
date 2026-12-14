@@ -202,7 +202,29 @@ try {
   assert.equal(marEmpty.rows[0].mttr.minor_only, null);
   assert.equal(marEmpty.rows[0].mtbf.minor_only, null);
 
-  console.log('ALL 15 BACKEND AUTH & API TESTS PASSED!');
+  // All Utilities cumulative (year=all) + Compare endpoint (years, technician, machine)
+  const allTime = (await req('GET', '/analysis/up-to-date?year=all&group_by=overall')).json;
+  assert.equal(allTime.year, 'all');
+  assert.equal(allTime.overall.total_count, 5);
+  assert.equal(allTime.overall.major.count, 1);
+  assert.equal(allTime.overall.minor.count, 4);
+
+  const cmpYears = (await req('GET', '/analysis/compare?mode=years&year_a=2025&year_b=2026')).json;
+  assert.equal(cmpYears.mode, 'years');
+  assert.equal(cmpYears.metrics_a.total_count, 0);
+  assert.equal(cmpYears.metrics_b.total_count, 5);
+  assert.equal(cmpYears.monthly_series.length, 12);
+
+  const cmpTech = (await req('GET', `/analysis/compare?mode=technician&ids=${tech.id}&year=2026`)).json;
+  assert.equal(cmpTech.items.length, 1);
+  assert.equal(cmpTech.items[0].major.count, 1);
+  assert.equal(cmpTech.items[0].minor.count, 4);
+
+  const cmpMach = (await req('GET', `/analysis/compare?mode=machine&ids=${m1.id}&year=all`)).json;
+  assert.equal(cmpMach.items.length, 1);
+  assert.equal(cmpMach.items[0].total_count, 5);
+
+  console.log('ALL 19 BACKEND AUTH, ANALYSIS & COMPARE TESTS PASSED!');
 } finally {
   server.close();
 }
