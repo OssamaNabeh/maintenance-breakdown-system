@@ -39,7 +39,7 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('maint_lang') === 'en' ? 'en' : 'ar'));
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('maint_lang') === 'ar' ? 'ar' : 'en'));
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('maint_theme');
     if (saved === 'dark' || saved === 'light') return saved;
