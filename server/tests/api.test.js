@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApp } from '../src/index.js';
+
+const { app } = createApp(':memory:');
+const server = http.createServer(app);
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port } = server.address();
+const base = `http://127.0.0.1:${port}/api`;
+
+async function req(method, path, body) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json();
+  return { status: res.status, json };
+}
+
+try {
+  // Seed minimal synthetic references
+  const p = (await req('POST', '/plants', { name: 'Plant A' })).json.data;
+  const d = (await req('POST', '/departments', { name: 'Dept 1' })).json.data;
+  const mt = (await req('POST', '/machine-types', { name: 'Compressor' })).json.data;
+  const tech = (await req('POST', '/technicians', { name: 'Tech 1', plant_id: p.id })).json.data;
+
+  // T-01: Create machine & list active
+  const m1Res = await req('POST', '/machines', {
+    name: 'Comp 1',
+    plant_id: p.id,
+    department_id: d.id,
+    machine_type_id: mt.id,
+  });
+  assert.equal(m1Res.status, 201);
+  const m1 = m1Res.json.data;
+  const activeMachines = (await req('GET', '/machines')).json.data;
+  assert.equal(activeMachines.some((m) => m.id === m1.id), true);
+
+  // T-03: Midnight crossing (23:30 -> 01:15 = 105 min) + Cross-month attribution
+  const bdCross = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-01-31T23:30:00',
+    end_at: '2026-02-01T01:15:00',
+    description: 'فشل إشعال بالولاعة ',
+    solution: 'تنظيف',
+    production_effect: false,
+  });
+  assert.equal(bdCross.status, 201);
+  assert.equal(bdCross.json.data.duration_minutes, 105);
+  assert.equal(bdCross.json.data.breakdown_date, '2026-01-31'); // Attributed to start_at month!
+  assert.equal(bdCross.json.data.classification, 'Minor');
+
+  // T-05: End before start -> 422 END_BEFORE_START
+  const bdErr = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-01-10T10:00:00',
+    end_at: '2026-01-10T09:00:00',
+    description: 'Invalid',
+    production_effect: false,
+  });
+  assert.equal(bdErr.status, 422);
+  assert.equal(bdErr.json.error.code, 'END_BEFORE_START');
+
+  // T-06 & T-07: 299 -> Minor, 300 -> Minor (default), 301 -> Major
+  const b299 = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-05T08:00:00',
+    end_at: '2026-02-05T12:59:00',
+    description: 'Case 299',
+    production_effect: false,
+  });
+  assert.equal(b299.json.data.classification, 'Minor');
+
+  const b300 = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-06T08:00:00',
+    end_at: '2026-02-06T13:00:00',
+    description: 'Case 300',
+    production_effect: false,
+  });
+  assert.equal(b300.status, 201);
+  assert.equal(b300.json.data.classification, 'Minor');
+
+  const b301 = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-07T08:00:00',
+    end_at: '2026-02-07T13:01:00',
+    description: 'Case 301',
+    production_effect: true,
+    production_effect_minutes: 120,
+  });
+  assert.equal(b301.status, 201);
+  assert.equal(b301.json.data.classification, 'Major');
+
+  // T-08 & T-09: Production effect validation
+  const prodBadNo = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-08T08:00:00',
+    end_at: '2026-02-08T08:30:00',
+    description: 'Bad prod no',
+    production_effect: false,
+    production_effect_minutes: 30,
+  });
+  assert.equal(prodBadNo.status, 422);
+
+  const prodBadYes = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-08T08:00:00',
+    end_at: '2026-02-08T08:30:00',
+    description: 'Bad prod yes',
+    production_effect: true,
+  });
+  assert.equal(prodBadYes.status, 422);
+  assert.equal(prodBadYes.json.error.code, 'PRODUCTION_DURATION_REQUIRED');
+
+  // T-10 & T-11: Duplicate key saves + Arabic normalization groups variant spelling & trailing space
+  const bdDup = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-09T08:00:00',
+    end_at: '2026-02-09T08:30:00',
+    description: 'فشل اشعال بالولاعه',
+    production_effect: false,
+  });
+  assert.equal(bdDup.status, 201);
+  assert.equal(bdDup.json.data.repeated_key_count, 1);
+
+  const dups = (await req('GET', '/analysis/duplicates')).json;
+  assert.equal(dups.summary.repeated_faults, 1);
+  assert.equal(dups.summary.total_records, 2);
+
+  // T-02: Deactivate machine -> hidden from active list, rejected for new breakdowns, kept in analysis
+  await req('POST', `/machines/${m1.id}/deactivate`);
+  const activeAfter = (await req('GET', '/machines')).json.data;
+  assert.equal(activeAfter.length, 0);
+
+  const inactiveAttempt = await req('POST', '/breakdowns', {
+    machine_id: m1.id,
+    technician_id: tech.id,
+    start_at: '2026-02-10T08:00:00',
+    end_at: '2026-02-10T08:30:00',
+    description: 'Should fail',
+    production_effect: false,
+  });
+  assert.equal(inactiveAttempt.status, 422);
+  assert.equal(inactiveAttempt.json.error.code, 'INACTIVE_REFERENCE');
+
+  // T-14 & T-15: Days off updates MTBF; empty group returns null
+  const janBefore = (await req('GET', '/analysis/monthly?year=2026&month=1&group_by=plant')).json;
+  const mtbfBefore = janBefore.rows[0].mtbf.minor_only;
+  await req('PUT', '/days-off/2026/1', { days_off: 5 });
+  const janAfter = (await req('GET', '/analysis/monthly?year=2026&month=1&group_by=plant')).json;
+  assert.ok(janAfter.rows[0].mtbf.minor_only < mtbfBefore, 'MTBF should drop when days off increase');
+
+  const marEmpty = (await req('GET', '/analysis/monthly?year=2026&month=3&group_by=plant')).json;
+  assert.equal(marEmpty.rows[0].mttr.minor_only, null);
+  assert.equal(marEmpty.rows[0].mtbf.minor_only, null);
+
+  console.log('ALL 12 BACKEND API TESTS PASSED!');
+} finally {
+  server.close();
+}
