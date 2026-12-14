@@ -18,6 +18,19 @@ interface UserRow {
   display_name: string;
   role: 'admin' | 'engineer';
   is_active: boolean;
+  last_login_at: string | null;
+  login_count: number;
+}
+
+interface ActivityRow {
+  id: number;
+  entity: string;
+  entity_id: number | null;
+  action: string;
+  actor_username: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  changed_at: string;
 }
 
 interface DryRunResult {
@@ -57,8 +70,9 @@ export function SettingsPage() {
   const [importing, setImporting] = useState(false);
   const [importDone, setImportDone] = useState<DryRunResult['counts'] | null>(null);
 
-  // Users management state (Admin only)
+  // Users management & activity state (Admin only)
   const [usersList, setUsersList] = useState<UserRow[]>([]);
+  const [activityLog, setActivityLog] = useState<ActivityRow[]>([]);
   const [newUser, setNewUser] = useState({ username: '', display_name: '', password: '', role: 'engineer' as 'admin' | 'engineer' });
 
   // Change password state (All users)
@@ -77,8 +91,12 @@ export function SettingsPage() {
 
   const loadUsers = async () => {
     if (!isAdmin) return;
-    const res = await api.get<{ data: UserRow[] }>('/auth/users');
-    setUsersList(res.data);
+    const [uRes, aRes] = await Promise.all([
+      api.get<{ data: UserRow[] }>('/auth/users'),
+      api.get<{ data: ActivityRow[] }>('/auth/activity'),
+    ]);
+    setUsersList(uRes.data);
+    setActivityLog(aRes.data);
   };
 
   useEffect(() => {
@@ -494,6 +512,8 @@ export function SettingsPage() {
                     <th>{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</th>
                     <th>{lang === 'ar' ? 'الاسم' : 'Display Name'}</th>
                     <th>{lang === 'ar' ? 'الصلاحية' : 'Role'}</th>
+                    <th className="num-col">{lang === 'ar' ? 'مرات الدخول' : 'Logins'}</th>
+                    <th>{lang === 'ar' ? 'آخر دخول' : 'Last Login'}</th>
                     <th>{tr('status')}</th>
                     <th>{tr('actions')}</th>
                   </tr>
@@ -507,8 +527,12 @@ export function SettingsPage() {
                         <span className={`chip ${u.role === 'admin' ? 'chip-warning' : 'chip-neutral'}`}>
                           {u.role === 'admin'
                             ? lang === 'ar' ? 'مطور (كامل + Excel)' : 'Admin (Full + Excel)'
-                            : lang === 'ar' ? 'مهندس (بدون رفع Excel)' : 'Engineer (No Excel Import)'}
+                            : lang === 'ar' ? 'مهندس (بدون رفع/تحميل Excel)' : 'Engineer (No Excel I/O)'}
                         </span>
+                      </td>
+                      <td className="num-col num">{formatNumber(u.login_count)}</td>
+                      <td className="num field-hint">
+                        {u.last_login_at ? String(u.last_login_at).replace('T', ' ').slice(0, 16) : '–'}
                       </td>
                       <td>
                         <span className={`chip ${u.is_active ? 'chip-success' : 'chip-neutral'}`}>
@@ -528,6 +552,48 @@ export function SettingsPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">{lang === 'ar' ? 'سجل الدخول والنشاط الأخير (آخر 50 حركة)' : 'Recent Logins & Activity (Last 50)'}</h2>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{lang === 'ar' ? 'الوقت' : 'Time'}</th>
+                    <th>{lang === 'ar' ? 'المستخدم' : 'User'}</th>
+                    <th>{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+                    <th>{lang === 'ar' ? 'القسم' : 'Entity'}</th>
+                    <th>IP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activityLog.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
+                        {tr('noData')}
+                      </td>
+                    </tr>
+                  ) : (
+                    activityLog.map((a) => (
+                      <tr key={a.id}>
+                        <td className="num field-hint">{String(a.changed_at).replace('T', ' ').slice(0, 19)}</td>
+                        <td className="num" style={{ fontWeight: 600 }}>{a.actor_username || '–'}</td>
+                        <td>
+                          <span className={`chip ${a.action === 'login' ? 'chip-success' : 'chip-neutral'}`}>
+                            {a.action}
+                          </span>
+                        </td>
+                        <td className="num">{a.entity}{a.entity_id ? ` #${a.entity_id}` : ''}</td>
+                        <td className="num field-hint">{a.ip_address || '–'}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

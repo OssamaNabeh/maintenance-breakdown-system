@@ -85,7 +85,8 @@ const GROUPS = [
 const CAT_COLORS = ['#16A34A', '#22C55E', '#84CC16', '#FACC15', '#94A3B8', '#CBD5E1'];
 
 export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'monthly' | 'trends' }) {
-  const { lang, tr } = useApp();
+  const { lang, tr, user } = useApp();
+  const isAdmin = user?.role === 'admin';
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -278,10 +279,12 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
           )}
         </div>
 
-        <a href={exportUrl} className="btn btn-secondary btn-sm">
-          <Download size={14} />
-          <span>{tr('exportExcel')}</span>
-        </a>
+        {isAdmin && (
+          <a href={exportUrl} className="btn btn-secondary btn-sm">
+            <Download size={14} />
+            <span>{tr('exportExcel')}</span>
+          </a>
+        )}
       </div>
 
       {error && (

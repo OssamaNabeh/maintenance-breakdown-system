@@ -105,6 +105,17 @@ export function requireAdmin(req, _res, next) {
   next();
 }
 
+function extractMeta(req, usernameOverride) {
+  const fwd = req.headers['x-forwarded-for'];
+  const ip = typeof fwd === 'string' ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || null;
+  const ua = String(req.headers['user-agent'] || '').slice(0, 180) || null;
+  return {
+    actor_username: usernameOverride || req.user?.username || null,
+    ip_address: ip,
+    user_agent: ua,
+  };
+}
+
 export function createAuthRouter(db) {
   const router = Router();
 
@@ -123,6 +134,12 @@ export function createAuthRouter(db) {
       if (!user.is_active) {
         throw new ApiError(403, 'ACCOUNT_DISABLED', 'This account has been deactivated.');
       }
+
+      await db.run(
+        `UPDATE users SET last_login_at = CURRENT_TIMESTAMP, login_count = COALESCE(login_count, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [user.id]
+      );
+      await logAudit(db, 'auth', user.id, 'login', null, { username: user.username, role: user.role }, extractMeta(req, user.username));
 
       const token = signToken(user);
       res.json({
@@ -177,12 +194,28 @@ export function createAuthRouter(db) {
     }
   });
 
-  // Admin-only user management
+  // Admin-only user management & activity log
   router.get('/users', requireAuth, requireAdmin, async (_req, res, next) => {
     try {
       const rows = (
-        await db.all('SELECT id, username, display_name, role, is_active, created_at FROM users ORDER BY id ASC')
-      ).map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+        await db.all(
+          'SELECT id, username, display_name, role, is_active, last_login_at, login_count, created_at FROM users ORDER BY id ASC'
+        )
+      ).map((u) => ({ ...u, is_active: Boolean(u.is_active), login_count: Number(u.login_count ?? 0) }));
+      res.json({ data: rows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/activity', requireAuth, requireAdmin, async (_req, res, next) => {
+    try {
+      const rows = await db.all(
+        `SELECT id, entity, entity_id, action, actor_username, ip_address, user_agent, changed_at
+         FROM audit_log
+         ORDER BY id DESC
+         LIMIT 50`
+      );
       res.json({ data: rows });
     } catch (err) {
       next(err);

@@ -39,7 +39,11 @@ try {
   assert.equal(engImportAttempt.status, 403);
   assert.equal(engImportAttempt.json.error.code, 'FORBIDDEN');
 
-  // Login as Admin (Developer) -> can access admin endpoints & Excel import
+  const engExportAttempt = await req('GET', '/analysis/export?mode=up-to-date&year=2026', null, engToken);
+  assert.equal(engExportAttempt.status, 403);
+  assert.equal(engExportAttempt.json.error.code, 'FORBIDDEN');
+
+  // Login as Admin (Developer) -> can access admin endpoints, activity log & Excel import/export
   const adminLogin = await req('POST', '/auth/login', { username: 'osama', password: 'Osama@2026' }, '');
   assert.equal(adminLogin.status, 200);
   assert.equal(adminLogin.json.user.role, 'admin');
@@ -48,6 +52,10 @@ try {
   const adminUsers = await req('GET', '/auth/users', null, adminLogin.json.token);
   assert.equal(adminUsers.status, 200);
   assert.equal(adminUsers.json.data.length, 2);
+
+  const adminActivity = await req('GET', '/auth/activity', null, adminLogin.json.token);
+  assert.equal(adminActivity.status, 200);
+  assert.ok(adminActivity.json.data.length >= 2);
 
   // Seed minimal synthetic references
   const p = (await req('POST', '/plants', { name: 'Plant A' })).json.data;

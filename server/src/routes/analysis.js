@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import XLSX from 'xlsx';
+import { requireAdmin } from '../auth.js';
 import {
   ARABIC_MONTHS,
   classifyBreakdown,
@@ -404,7 +405,8 @@ export function createAnalysisRouter(db) {
     }
   });
 
-  router.get('/export', async (req, res, next) => {
+  // Excel Export restricted strictly to Developer/Admin so company data cannot be bulk-downloaded by others
+  router.get('/export', requireAdmin, async (req, res, next) => {
     try {
       const mode = String(req.query.mode || 'up-to-date');
       const year = Number(req.query.year) || new Date().getFullYear();

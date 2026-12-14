@@ -284,6 +284,8 @@ export async function initSchema(db) {
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('admin', 'engineer')),
         is_active INTEGER NOT NULL DEFAULT 1,
+        last_login_at TIMESTAMP,
+        login_count INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
@@ -293,10 +295,22 @@ export async function initSchema(db) {
         entity TEXT NOT NULL,
         entity_id INTEGER,
         action TEXT NOT NULL,
+        actor_username TEXT,
+        ip_address TEXT,
+        user_agent TEXT,
         old_values TEXT,
         new_values TEXT,
         changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Safe idempotent column migrations for existing Postgres databases
+    await db.exec(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_username TEXT;
+      ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ip_address TEXT;
+      ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS user_agent TEXT;
     `);
   } else {
     await db.exec(`
@@ -420,6 +434,8 @@ export async function initSchema(db) {
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('admin', 'engineer')),
         is_active INTEGER NOT NULL DEFAULT 1,
+        last_login_at TEXT,
+        login_count INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
@@ -429,11 +445,29 @@ export async function initSchema(db) {
         entity TEXT NOT NULL,
         entity_id INTEGER,
         action TEXT NOT NULL,
+        actor_username TEXT,
+        ip_address TEXT,
+        user_agent TEXT,
         old_values TEXT,
         new_values TEXT,
         changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
+
+    // Safe column additions for existing local SQLite files
+    for (const stmt of [
+      'ALTER TABLE users ADD COLUMN last_login_at TEXT',
+      'ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE audit_log ADD COLUMN actor_username TEXT',
+      'ALTER TABLE audit_log ADD COLUMN ip_address TEXT',
+      'ALTER TABLE audit_log ADD COLUMN user_agent TEXT',
+    ]) {
+      try {
+        await db.exec(stmt);
+      } catch {
+        // Column already exists
+      }
+    }
   }
 
   const defaults = [
@@ -447,14 +481,17 @@ export async function initSchema(db) {
   }
 }
 
-export async function logAudit(db, entity, entityId, action, oldValues = null, newValues = null) {
+export async function logAudit(db, entity, entityId, action, oldValues = null, newValues = null, meta = {}) {
   await db.run(
-    `INSERT INTO audit_log (entity, entity_id, action, old_values, new_values)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_log (entity, entity_id, action, actor_username, ip_address, user_agent, old_values, new_values)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entity,
       entityId ?? null,
       action,
+      meta.actor_username ?? null,
+      meta.ip_address ?? null,
+      meta.user_agent ?? null,
       oldValues ? JSON.stringify(oldValues) : null,
       newValues ? JSON.stringify(newValues) : null,
     ]
