@@ -466,14 +466,14 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                         {lang === 'ar' ? 'الأعطال الرئيسية مقابل العادية' : 'Major vs Minor Breakdowns'}
                       </h2>
                     </div>
-                    <div className="card-body" style={{ height: 260 }}>
+                    <div className="card-body" style={{ height: 260 }} dir="ltr">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 20 }}>
+                        <BarChart data={chartData} layout="vertical" margin={{ top: 8, right: 20, left: 12, bottom: 8 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                          <XAxis type="number" tick={{ fontSize: 12 }} />
-                          <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} />
+                          <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
+                          <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 12 }} />
                           <Tooltip />
-                          <Legend />
+                          <Legend wrapperStyle={{ paddingTop: 8, gap: 16 }} />
                           <Bar dataKey="Minor" stackId="a" fill="var(--chart-minor)" name={tr('minor')} />
                           <Bar dataKey="Major" stackId="a" fill="var(--chart-major)" name={tr('major')} />
                         </BarChart>
@@ -487,12 +487,12 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                         {lang === 'ar' ? 'وقت الإصلاح حسب المجموعة (دقيقة)' : 'Repair Time by Group (min)'}
                       </h2>
                     </div>
-                    <div className="card-body" style={{ height: 260 }}>
+                    <div className="card-body" style={{ height: 260 }} dir="ltr">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 20 }}>
+                        <BarChart data={chartData} layout="vertical" margin={{ top: 8, right: 20, left: 12, bottom: 8 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                           <XAxis type="number" tick={{ fontSize: 12 }} />
-                          <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} />
+                          <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 12 }} />
                           <Tooltip />
                           <Bar dataKey="repairTime" fill="var(--chart-mttr)" name={tr('repairTime')} radius={[0, 4, 4, 0]} />
                         </BarChart>

@@ -396,14 +396,15 @@ export function AddBreakdownPage() {
             </div>
             <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="form-grid-2">
-                <div className="field">
+                <div className="field" style={{ minWidth: 0 }}>
                   <label className="field-label">
                     {tr('from')} <span className="req">*</span>
                   </label>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <input
                       type="date"
                       className="input"
+                      style={{ flex: '1 1 140px', minWidth: 0 }}
                       value={startDate}
                       onChange={(e) => {
                         setStartDate(e.target.value);
@@ -413,28 +414,29 @@ export function AddBreakdownPage() {
                     <input
                       type="time"
                       className="input"
-                      style={{ maxWidth: 130 }}
+                      style={{ flex: '0 1 118px', minWidth: 108 }}
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
                     />
                   </div>
                 </div>
 
-                <div className="field">
+                <div className="field" style={{ minWidth: 0 }}>
                   <label className="field-label">
                     {tr('to')} <span className="req">*</span>
                   </label>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <input
                       type="date"
                       className={`input ${errors.end_at || preview.timeInvalid ? 'error' : ''}`}
+                      style={{ flex: '1 1 140px', minWidth: 0 }}
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
                     />
                     <input
                       type="time"
                       className={`input ${errors.end_at || preview.timeInvalid ? 'error' : ''}`}
-                      style={{ maxWidth: 130 }}
+                      style={{ flex: '0 1 118px', minWidth: 108 }}
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
                     />
