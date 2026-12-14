@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "description": "Maintenance & Breakdown Management System (Arabic RTL / English LTR)",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -n API,WEB -c cyan,green \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
     "build": "npm run build --prefix client",
     "start": "node server/src/index.js",
+    "start:demo": "node server/src/seedDemo.js && node server/src/index.js",
     "test:api": "node server/tests/api.test.js"
   },
   "devDependencies": {

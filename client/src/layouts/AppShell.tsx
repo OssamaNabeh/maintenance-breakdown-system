@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../app/AppContext';
+import { SplashScreen } from '../components/SplashScreen';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { lang, setLang, theme, toggleTheme, tr } = useApp();
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
+      <SplashScreen />
       {/* Sleek Sypher-style Top Navigation Bar */}
       <header className="topnav">
         <div className="topnav-brand">
@@ -139,6 +141,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <main className="page-content">{children}</main>
+
+      <footer className="app-footer">
+        Developed by <strong>Osama Nabih</strong>
+      </footer>
 
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">

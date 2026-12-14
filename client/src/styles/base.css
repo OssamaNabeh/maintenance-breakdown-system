@@ -1050,6 +1050,99 @@ textarea {
   gap: 10px;
 }
 
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 420ms ease, visibility 420ms ease;
+}
+
+.splash-screen.fading {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.splash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 24px;
+  animation: splashUp 420ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.splash-mark {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: var(--text);
+  color: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-2);
+}
+
+.splash-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.splash-divider {
+  width: 36px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--viz-emerald);
+}
+
+.splash-credit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  direction: ltr;
+}
+
+.splash-credit strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.app-footer {
+  margin-top: auto;
+  padding: 14px 28px 20px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  direction: ltr;
+}
+
+.app-footer strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@keyframes splashUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Mobile Cards & Bottom Nav */
 .mobile-cards {
   display: none;
