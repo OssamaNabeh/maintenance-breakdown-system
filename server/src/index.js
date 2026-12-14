@@ -12,18 +12,22 @@ import { registerReferenceRoutes } from './routes/reference.js';
 import { createSettingsAndImportRouter } from './routes/settings.js';
 import { createTechniciansRouter } from './routes/technicians.js';
 import { ApiError } from './rules.js';
+import { seedDemoIfEmpty } from './seedDemo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(customDbPath) {
-  const db = getDb(customDbPath);
-  const app = express();
+export async function createApp(customDbPath, options = {}) {
+  const db = await getDb(customDbPath);
+  if (options.autoSeedDemo || process.env.SEED_DEMO === 'true') {
+    await seedDemoIfEmpty(db);
+  }
 
+  const app = express();
   app.use(cors());
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', time: new Date().toISOString() });
+    res.json({ status: 'ok', dialect: db.dialect, time: new Date().toISOString() });
   });
 
   registerReferenceRoutes(app, db);
@@ -34,17 +38,17 @@ export function createApp(customDbPath) {
   app.use('/api/analysis', createAnalysisRouter(db));
   app.use('/api', createSettingsAndImportRouter(db));
 
-  // Serve built frontend in production
-  const clientDist = path.resolve(__dirname, '../../client/dist');
-  if (fs.existsSync(clientDist)) {
-    app.use(express.static(clientDist));
-    app.get('/{*splat}', (req, res, next) => {
-      if (req.path.startsWith('/api')) return next();
-      res.sendFile(path.join(clientDist, 'index.html'));
-    });
+  if (!options.serverless) {
+    const clientDist = path.resolve(__dirname, '../../client/dist');
+    if (fs.existsSync(clientDist)) {
+      app.use(express.static(clientDist));
+      app.get('/{*splat}', (req, res, next) => {
+        if (req.path.startsWith('/api')) return next();
+        res.sendFile(path.join(clientDist, 'index.html'));
+      });
+    }
   }
 
-  // Unified error handler
   app.use((err, _req, res, _next) => {
     if (err instanceof ApiError) {
       return res.status(err.status).json({
@@ -70,8 +74,8 @@ export function createApp(customDbPath) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const PORT = Number(process.env.PORT) || 3001;
-  const { app } = createApp();
+  const { app, db } = await createApp();
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Maintenance API listening on http://localhost:${PORT}`);
+    console.log(`Maintenance API (${db.dialect}) listening on http://localhost:${PORT}`);
   });
 }

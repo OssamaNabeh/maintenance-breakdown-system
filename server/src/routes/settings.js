@@ -29,13 +29,17 @@ function excelSerialToIsoDate(val) {
 export function createSettingsAndImportRouter(db) {
   const router = Router();
 
-  router.get('/settings', (_req, res) => {
-    res.json({ data: getSettings(db) });
+  router.get('/settings', async (_req, res, next) => {
+    try {
+      res.json({ data: await getSettings(db) });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/settings', (req, res, next) => {
+  router.put('/settings', async (req, res, next) => {
     try {
-      const current = getSettings(db);
+      const current = await getSettings(db);
       const threshold =
         req.body?.classification_threshold_minutes !== undefined
           ? Number(req.body.classification_threshold_minutes)
@@ -57,24 +61,21 @@ export function createSettingsAndImportRouter(db) {
         throw new ApiError(422, 'VALIDATION_FAILED', 'Hours per day must be between 1 and 24.', 'hours_per_day');
       }
 
-      const upsert = db.prepare(
-        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-      );
-      upsert.run('classification_threshold_minutes', String(Math.round(threshold)));
-      upsert.run('classification_boundary_rule', boundary);
-      upsert.run('hours_per_day', String(hoursPerDay));
+      const upsertSql = `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`;
+      await db.run(upsertSql, ['classification_threshold_minutes', String(Math.round(threshold))]);
+      await db.run(upsertSql, ['classification_boundary_rule', boundary]);
+      await db.run(upsertSql, ['hours_per_day', String(hoursPerDay)]);
 
-      const updated = getSettings(db);
-      logAudit(db, 'settings', null, 'update', current, updated);
+      const updated = await getSettings(db);
+      await logAudit(db, 'settings', null, 'update', current, updated);
       res.json({ data: updated });
     } catch (err) {
       next(err);
     }
   });
 
-  // Generic Excel workbook importer (dry-run or commit)
-  router.post('/import/excel', upload.single('file'), (req, res, next) => {
+  router.post('/import/excel', upload.single('file'), async (req, res, next) => {
     try {
       if (!req.file) {
         throw new ApiError(422, 'VALIDATION_FAILED', 'Please upload an .xlsx file.', 'file');
@@ -85,7 +86,6 @@ export function createSettingsAndImportRouter(db) {
       const ws = wb.Sheets[firstSheetName];
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
 
-      // Locate header row (contains 'المصنع' or 'Plant' and 'التاريخ' or 'Date')
       let headerIdx = -1;
       for (let i = 0; i < Math.min(rows.length, 10); i++) {
         const line = (rows[i] || []).map((c) => String(c ?? '').trim());
@@ -95,12 +95,7 @@ export function createSettingsAndImportRouter(db) {
         }
       }
       if (headerIdx === -1) {
-        throw new ApiError(
-          422,
-          'VALIDATION_FAILED',
-          'Could not locate breakdown header row in the first worksheet.',
-          'file'
-        );
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Could not locate breakdown header row in the first worksheet.', 'file');
       }
 
       const headers = rows[headerIdx].map((c) => String(c ?? '').trim());
@@ -120,7 +115,6 @@ export function createSettingsAndImportRouter(db) {
       const colProd = findCol('هل أثر', 'production effect');
       const colProdDur = findCol('مدة التأثير', 'effect duration');
 
-      // Days-off table detection (Year / Month / Month Day off)
       const colDoYear = headers.findIndex((h) => h.toLowerCase() === 'year');
       const colDoMonth = headers.findIndex((h) => h.toLowerCase() === 'month');
       const colDoOff = headers.findIndex((h) => h.toLowerCase().includes('day off'));
@@ -137,7 +131,6 @@ export function createSettingsAndImportRouter(db) {
       for (let r = headerIdx + 1; r < rows.length; r++) {
         const row = rows[r] || [];
 
-        // Extract days off if present on this row
         if (colDoYear >= 0 && colDoMonth >= 0 && colDoOff >= 0) {
           const dy = Number(row[colDoYear]);
           const dmRaw = String(row[colDoMonth] ?? '').trim();
@@ -217,127 +210,121 @@ export function createSettingsAndImportRouter(db) {
         });
       }
 
-      // Commit import inside transaction
-      db.exec('BEGIN');
-      try {
-        const ensureRef = (table, name) => {
-          db.prepare(`INSERT OR IGNORE INTO ${table} (name) VALUES (?)`).run(name);
-          return db.prepare(`SELECT id FROM ${table} WHERE name = ?`).get(name).id;
+      let inserted = 0;
+      await db.transaction(async (tx) => {
+        const ensureRef = async (table, name) => {
+          await tx.insertIgnore(`INSERT INTO ${table} (name) VALUES (?)`, [name]);
+          const r = await tx.get(`SELECT id FROM ${table} WHERE name = ?`, [name]);
+          return r.id;
         };
 
         const plantIds = new Map();
-        for (const p of plantsSet) plantIds.set(p, ensureRef('plants', p));
+        for (const p of plantsSet) plantIds.set(p, await ensureRef('plants', p));
         const deptIds = new Map();
-        for (const d of deptsSet) deptIds.set(d, ensureRef('departments', d));
+        for (const d of deptsSet) deptIds.set(d, await ensureRef('departments', d));
         const typeIds = new Map();
-        for (const t of typesSet) typeIds.set(t, ensureRef('machine_types', t));
+        for (const t of typesSet) typeIds.set(t, await ensureRef('machine_types', t));
 
-        // Infer default plant/dept/type per machine from most frequent occurrence
         const machineStats = new Map();
         for (const rec of parsed) {
-          if (!rec.machine) continue;
-          if (!machineStats.has(rec.machine)) {
-            machineStats.set(rec.machine, { plant: rec.plant, dept: rec.dept, type: rec.mType });
-          }
+          if (!rec.machine || machineStats.has(rec.machine)) continue;
+          machineStats.set(rec.machine, { plant: rec.plant, dept: rec.dept, type: rec.mType });
         }
 
         const machineIds = new Map();
         for (const m of machinesSet) {
           const st = machineStats.get(m);
-          db.prepare(
-            `INSERT OR IGNORE INTO machines (name, plant_id, department_id, machine_type_id)
-             VALUES (?, ?, ?, ?)`
-          ).run(
-            m,
-            st?.plant ? plantIds.get(st.plant) : null,
-            st?.dept ? deptIds.get(st.dept) : null,
-            st?.type ? typeIds.get(st.type) : null
+          await tx.insertIgnore(
+            `INSERT INTO machines (name, plant_id, department_id, machine_type_id) VALUES (?, ?, ?, ?)`,
+            [
+              m,
+              st?.plant ? plantIds.get(st.plant) : null,
+              st?.dept ? deptIds.get(st.dept) : null,
+              st?.type ? typeIds.get(st.type) : null,
+            ]
           );
-          machineIds.set(m, db.prepare('SELECT id FROM machines WHERE name = ?').get(m).id);
+          const mr = await tx.get('SELECT id FROM machines WHERE name = ?', [m]);
+          machineIds.set(m, mr.id);
         }
 
         const techIds = new Map();
         for (const t of techsSet) {
-          db.prepare(`INSERT OR IGNORE INTO technicians (name) VALUES (?)`).run(t);
-          techIds.set(t, db.prepare('SELECT id FROM technicians WHERE name = ?').get(t).id);
+          await tx.insertIgnore(`INSERT INTO technicians (name) VALUES (?)`, [t]);
+          const tr = await tx.get('SELECT id FROM technicians WHERE name = ?', [t]);
+          techIds.set(t, tr.id);
         }
 
-        const insertBd = db.prepare(
-          `INSERT INTO breakdowns (
-             legacy_serial, machine_id, plant_id, department_id, machine_type_id,
-             machine_name, technician_id, breakdown_date, duration_minutes,
-             description, solution, production_effect, production_effect_minutes,
-             unique_key, status, source
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'excel_import')`
-        );
-
-        let inserted = 0;
         for (const rec of parsed) {
           if (!rec.plant || !rec.machine) continue;
-          const pId = plantIds.get(rec.plant) || ensureRef('plants', rec.plant);
-          const dId = deptIds.get(rec.dept) || ensureRef('departments', rec.dept);
-          const tId = typeIds.get(rec.mType) || ensureRef('machine_types', rec.mType);
+          const pId = plantIds.get(rec.plant) || (await ensureRef('plants', rec.plant));
+          const dId = deptIds.get(rec.dept) || (await ensureRef('departments', rec.dept));
+          const tId = typeIds.get(rec.mType) || (await ensureRef('machine_types', rec.mType));
           const mId = machineIds.get(rec.machine);
-          const techId = techIds.get(rec.tech) || ensureRef('technicians', rec.tech);
+          const techId = techIds.get(rec.tech) || (await ensureRef('technicians', rec.tech));
           const uKey = buildUniqueKey(rec.machine, rec.description);
 
-          insertBd.run(
-            rec.legacy_serial,
-            mId,
-            pId,
-            dId,
-            tId,
-            rec.machine,
-            techId,
-            rec.breakdown_date,
-            rec.duration_minutes,
-            rec.description,
-            rec.solution,
-            rec.production_effect,
-            rec.production_effect_minutes,
-            uKey
+          await tx.run(
+            `INSERT INTO breakdowns (
+               legacy_serial, machine_id, plant_id, department_id, machine_type_id,
+               machine_name, technician_id, breakdown_date, duration_minutes,
+               description, solution, production_effect, production_effect_minutes,
+               unique_key, status, source
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'excel_import')`,
+            [
+              rec.legacy_serial,
+              mId,
+              pId,
+              dId,
+              tId,
+              rec.machine,
+              techId,
+              rec.breakdown_date,
+              rec.duration_minutes,
+              rec.description,
+              rec.solution,
+              rec.production_effect,
+              rec.production_effect_minutes,
+              uKey,
+            ]
           );
           inserted++;
         }
 
         for (const d of daysOffRows) {
-          const ex = db
-            .prepare(`SELECT id FROM days_off_monthly WHERE plant_id IS NULL AND year = ? AND month = ?`)
-            .get(d.year, d.month);
+          const ex = await tx.get(`SELECT id FROM days_off_monthly WHERE plant_id IS NULL AND year = ? AND month = ?`, [
+            d.year,
+            d.month,
+          ]);
           if (ex) {
-            db.prepare(`UPDATE days_off_monthly SET days_off = ?, updated_at = datetime('now') WHERE id = ?`).run(
+            await tx.run(`UPDATE days_off_monthly SET days_off = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [
               d.days_off,
-              ex.id
-            );
+              ex.id,
+            ]);
           } else {
-            db.prepare(`INSERT INTO days_off_monthly (plant_id, year, month, days_off) VALUES (NULL, ?, ?, ?)`).run(
+            await tx.run(`INSERT INTO days_off_monthly (plant_id, year, month, days_off) VALUES (NULL, ?, ?, ?)`, [
               d.year,
               d.month,
-              d.days_off
-            );
+              d.days_off,
+            ]);
           }
         }
+      });
 
-        db.exec('COMMIT');
-        logAudit(db, 'import', null, 'excel_import', null, { inserted, daysOffCount: daysOffRows.length });
+      await logAudit(db, 'import', null, 'excel_import', null, { inserted, daysOffCount: daysOffRows.length });
 
-        res.json({
-          mode: 'commit',
-          imported: {
-            breakdowns: inserted,
-            plants: plantsSet.size,
-            departments: deptsSet.size,
-            machine_types: typesSet.size,
-            machines: machinesSet.size,
-            technicians: techsSet.size,
-            days_off_entries: daysOffRows.length,
-          },
-          total_issues: issues.length,
-        });
-      } catch (innerErr) {
-        db.exec('ROLLBACK');
-        throw innerErr;
-      }
+      res.json({
+        mode: 'commit',
+        imported: {
+          breakdowns: inserted,
+          plants: plantsSet.size,
+          departments: deptsSet.size,
+          machine_types: typesSet.size,
+          machines: machinesSet.size,
+          technicians: techsSet.size,
+          days_off_entries: daysOffRows.length,
+        },
+        total_issues: issues.length,
+      });
     } catch (err) {
       next(err);
     }

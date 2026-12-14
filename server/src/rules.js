@@ -22,8 +22,8 @@ export function buildUniqueKey(machineName, description) {
   return `${normalizeArabic(machineName)} | ${normalizeArabic(description)}`;
 }
 
-export function getSettings(db) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+export async function getSettings(db) {
+  const rows = await db.all('SELECT key, value FROM settings');
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
     classification_threshold_minutes: Number(map.classification_threshold_minutes ?? 300),
@@ -96,14 +96,13 @@ export function daysBetweenInclusive(fromStr, toStr) {
   return Math.floor((end - start) / 86400000) + 1;
 }
 
-export function getAvailableMinutesForMonth(db, year, month, hoursPerDay, plantId = null) {
+export async function getAvailableMinutesForMonth(db, year, month, hoursPerDay, plantId = null) {
   const calDays = getCalendarDays(year, month);
-  const row = db
-    .prepare(
-      `SELECT days_off FROM days_off_monthly
-       WHERE COALESCE(plant_id, -1) = COALESCE(?, -1) AND year = ? AND month = ?`
-    )
-    .get(plantId, year, month);
+  const row = await db.get(
+    `SELECT days_off FROM days_off_monthly
+     WHERE COALESCE(plant_id, -1) = COALESCE(?, -1) AND year = ? AND month = ?`,
+    [plantId, year, month]
+  );
   const daysOff = row ? Number(row.days_off) : 0;
   const workingDays = Math.max(0, calDays - daysOff);
   return {
@@ -114,16 +113,15 @@ export function getAvailableMinutesForMonth(db, year, month, hoursPerDay, plantI
   };
 }
 
-export function getAvailableMinutesForUpToDate(db, year, rangeFrom, rangeTo, hoursPerDay) {
+export async function getAvailableMinutesForUpToDate(db, year, rangeFrom, rangeTo, hoursPerDay) {
   const totalCalendarDays = daysBetweenInclusive(rangeFrom, rangeTo);
   const maxMonth = Number(rangeTo.slice(5, 7));
-  const row = db
-    .prepare(
-      `SELECT COALESCE(SUM(days_off), 0) AS total_off
-       FROM days_off_monthly
-       WHERE plant_id IS NULL AND year = ? AND month BETWEEN 1 AND ?`
-    )
-    .get(year, maxMonth);
+  const row = await db.get(
+    `SELECT COALESCE(SUM(days_off), 0) AS total_off
+     FROM days_off_monthly
+     WHERE plant_id IS NULL AND year = ? AND month BETWEEN 1 AND ?`,
+    [year, maxMonth]
+  );
   const daysOff = Number(row?.total_off ?? 0);
   const workingDays = Math.max(0, totalCalendarDays - daysOff);
   return {

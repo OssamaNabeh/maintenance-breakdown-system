@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/index.js';
 
-const { app } = createApp(':memory:');
+const { app } = await createApp(':memory:');
 const server = http.createServer(app);
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

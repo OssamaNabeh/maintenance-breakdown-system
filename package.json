@@ -2,9 +2,10 @@
   "name": "maintenance-breakdown-system",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Maintenance & Breakdown Management System (Arabic RTL / English LTR)",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -n API,WEB -c cyan,green \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
@@ -13,6 +14,13 @@
     "start": "node server/src/index.js",
     "start:demo": "node server/src/seedDemo.js && node server/src/index.js",
     "test:api": "node server/tests/api.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "multer": "^1.4.5-lts.2",
+    "pg": "^8.13.3",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

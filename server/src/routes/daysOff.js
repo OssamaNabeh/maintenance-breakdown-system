@@ -11,43 +11,47 @@ import {
 export function createDaysOffRouter(db) {
   const router = Router();
 
-  router.get('/', (req, res) => {
-    const year = Number(req.query.year) || new Date().getFullYear();
-    const plantId = req.query.plant_id ? Number(req.query.plant_id) : null;
-    const settings = getSettings(db);
+  router.get('/', async (req, res, next) => {
+    try {
+      const year = Number(req.query.year) || new Date().getFullYear();
+      const plantId = req.query.plant_id ? Number(req.query.plant_id) : null;
+      const settings = await getSettings(db);
 
-    const months = [];
-    let totalDaysOff = 0;
-    let totalWorkingDays = 0;
-    let totalAvailableMinutes = 0;
+      const months = [];
+      let totalDaysOff = 0;
+      let totalWorkingDays = 0;
+      let totalAvailableMinutes = 0;
 
-    for (let m = 1; m <= 12; m++) {
-      const info = getAvailableMinutesForMonth(db, year, m, settings.hours_per_day, plantId);
-      totalDaysOff += info.days_off;
-      totalWorkingDays += info.working_days;
-      totalAvailableMinutes += info.available_minutes;
-      months.push({
+      for (let m = 1; m <= 12; m++) {
+        const info = await getAvailableMinutesForMonth(db, year, m, settings.hours_per_day, plantId);
+        totalDaysOff += info.days_off;
+        totalWorkingDays += info.working_days;
+        totalAvailableMinutes += info.available_minutes;
+        months.push({
+          year,
+          month: m,
+          month_name_ar: ARABIC_MONTHS[m - 1],
+          ...info,
+        });
+      }
+
+      res.json({
         year,
-        month: m,
-        month_name_ar: ARABIC_MONTHS[m - 1],
-        ...info,
+        plant_id: plantId,
+        hours_per_day: settings.hours_per_day,
+        months,
+        totals: {
+          days_off: totalDaysOff,
+          working_days: totalWorkingDays,
+          available_minutes: totalAvailableMinutes,
+        },
       });
+    } catch (err) {
+      next(err);
     }
-
-    res.json({
-      year,
-      plant_id: plantId,
-      hours_per_day: settings.hours_per_day,
-      months,
-      totals: {
-        days_off: totalDaysOff,
-        working_days: totalWorkingDays,
-        available_minutes: totalAvailableMinutes,
-      },
-    });
   });
 
-  router.put('/:year/:month', (req, res, next) => {
+  router.put('/:year/:month', async (req, res, next) => {
     try {
       const year = Number(req.params.year);
       const month = Number(req.params.month);
@@ -65,29 +69,28 @@ export function createDaysOffRouter(db) {
         throw new ApiError(422, 'VALIDATION_FAILED', `Days off must be between 0 and ${calDays}.`, 'days_off');
       }
 
-      const existing = db
-        .prepare(
-          `SELECT * FROM days_off_monthly WHERE COALESCE(plant_id, -1) = COALESCE(?, -1) AND year = ? AND month = ?`
-        )
-        .get(plantId, year, month);
+      const existing = await db.get(
+        `SELECT * FROM days_off_monthly WHERE COALESCE(plant_id, -1) = COALESCE(?, -1) AND year = ? AND month = ?`,
+        [plantId, year, month]
+      );
 
       if (existing) {
-        db.prepare(`UPDATE days_off_monthly SET days_off = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        await db.run(`UPDATE days_off_monthly SET days_off = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [
           daysOff,
-          existing.id
-        );
+          existing.id,
+        ]);
       } else {
-        db.prepare(`INSERT INTO days_off_monthly (plant_id, year, month, days_off) VALUES (?, ?, ?, ?)`).run(
+        await db.run(`INSERT INTO days_off_monthly (plant_id, year, month, days_off) VALUES (?, ?, ?, ?)`, [
           plantId,
           year,
           month,
-          daysOff
-        );
+          daysOff,
+        ]);
       }
 
-      const settings = getSettings(db);
-      const info = getAvailableMinutesForMonth(db, year, month, settings.hours_per_day, plantId);
-      logAudit(db, 'days_off', null, 'update', existing, { year, month, plantId, days_off: daysOff });
+      const settings = await getSettings(db);
+      const info = await getAvailableMinutesForMonth(db, year, month, settings.hours_per_day, plantId);
+      await logAudit(db, 'days_off', null, 'update', existing, { year, month, plantId, days_off: daysOff });
 
       res.json({
         data: {
