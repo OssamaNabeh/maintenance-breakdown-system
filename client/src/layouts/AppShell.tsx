@@ -7,6 +7,7 @@ import {
   Cog,
   Globe,
   Layers,
+  LogOut,
   Menu,
   Moon,
   Plus,
@@ -18,10 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../app/AppContext';
-import { SplashScreen } from '../components/SplashScreen';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { lang, setLang, theme, toggleTheme, tr } = useApp();
+  const { lang, setLang, theme, toggleTheme, tr, user, logout } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -43,7 +43,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      <SplashScreen />
       {/* Sleek Sypher-style Top Navigation Bar */}
       <header className="topnav">
         <div className="topnav-brand">
@@ -103,6 +102,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
           </button>
+
+          {user && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginInlineStart: 4 }}>
+              <span className="chip chip-neutral desktop-only" title={user.username}>
+                {user.display_name} · {user.role === 'admin' ? (lang === 'ar' ? 'مطور' : 'Admin') : (lang === 'ar' ? 'مهندس' : 'Engineer')}
+              </span>
+              <button
+                className="icon-btn"
+                onClick={logout}
+                title={lang === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
+                aria-label="Sign out"
+              >
+                <LogOut size={16} />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 

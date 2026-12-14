@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Plus, Power, RotateCw, Save, Upload } from 'lucide-react';
+import { CheckCircle2, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
 import { api } from '../api/client';
 import { useApp } from '../app/AppContext';
 import { formatNumber } from '../i18n/translations';
@@ -10,6 +10,14 @@ interface ListRow {
   is_active: boolean;
   machine_count: number;
   breakdown_count: number;
+}
+
+interface UserRow {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'engineer';
+  is_active: boolean;
 }
 
 interface DryRunResult {
@@ -28,8 +36,9 @@ interface DryRunResult {
 }
 
 export function SettingsPage() {
-  const { lang, tr, settings, refreshSettings, notify } = useApp();
-  const [tab, setTab] = useState<'rules' | 'lists' | 'import'>('rules');
+  const { lang, tr, user, settings, refreshSettings, notify } = useApp();
+  const isAdmin = user?.role === 'admin';
+  const [tab, setTab] = useState<'rules' | 'lists' | 'import' | 'users' | 'password'>('rules');
 
   // Rules state
   const [threshold, setThreshold] = useState(String(settings.classification_threshold_minutes));
@@ -42,11 +51,18 @@ export function SettingsPage() {
   const [listRows, setListRows] = useState<ListRow[]>([]);
   const [newName, setNewName] = useState('');
 
-  // Excel import state
+  // Excel import state (Admin only)
   const [file, setFile] = useState<File | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResult | null>(null);
   const [importing, setImporting] = useState(false);
   const [importDone, setImportDone] = useState<DryRunResult['counts'] | null>(null);
+
+  // Users management state (Admin only)
+  const [usersList, setUsersList] = useState<UserRow[]>([]);
+  const [newUser, setNewUser] = useState({ username: '', display_name: '', password: '', role: 'engineer' as 'admin' | 'engineer' });
+
+  // Change password state (All users)
+  const [passForm, setPassForm] = useState({ current_password: '', new_password: '' });
 
   useEffect(() => {
     setThreshold(String(settings.classification_threshold_minutes));
@@ -59,9 +75,16 @@ export function SettingsPage() {
     setListRows(res.data);
   };
 
+  const loadUsers = async () => {
+    if (!isAdmin) return;
+    const res = await api.get<{ data: UserRow[] }>('/auth/users');
+    setUsersList(res.data);
+  };
+
   useEffect(() => {
     if (tab === 'lists') loadList(listType);
-  }, [tab, listType]);
+    if (tab === 'users' && isAdmin) loadUsers();
+  }, [tab, listType, isAdmin]);
 
   const saveRules = async () => {
     setSavingRules(true);
@@ -133,15 +156,49 @@ export function SettingsPage() {
     }
   };
 
+  const createUser = async () => {
+    try {
+      await api.post('/auth/users', newUser);
+      setNewUser({ username: '', display_name: '', password: '', role: 'engineer' });
+      notify(lang === 'ar' ? 'تم إنشاء الحساب بنجاح.' : 'Account created.');
+      loadUsers();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to create account', 'error');
+    }
+  };
+
+  const toggleUser = async (u: UserRow) => {
+    try {
+      await api.post(`/auth/users/${u.id}/toggle`);
+      loadUsers();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed', 'error');
+    }
+  };
+
+  const changePassword = async () => {
+    try {
+      await api.post('/auth/change-password', passForm);
+      setPassForm({ current_password: '', new_password: '' });
+      notify(lang === 'ar' ? 'تم تغيير كلمة المرور بنجاح.' : 'Password changed successfully.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to change password', 'error');
+    }
+  };
+
   return (
     <>
       <div className="page-header">
         <div>
           <h1>{tr('navSettings')}</h1>
           <p className="page-subtitle">
-            {lang === 'ar'
-              ? 'إدارة قواعد الحساب والقوائم المرجعية واستيراد شيت الإكسيل.'
-              : 'Manage calculation rules, reference lists, and Excel import.'}
+            {isAdmin
+              ? lang === 'ar'
+                ? 'إدارة قواعد الحساب والقوائم المرجعية واستيراد Excel وحسابات المستخدمين.'
+                : 'Manage rules, reference lists, Excel import, and user accounts.'
+              : lang === 'ar'
+                ? 'إدارة قواعد الحساب والقوائم المرجعية وكلمة المرور.'
+                : 'Manage calculation rules, reference lists, and password.'}
           </p>
         </div>
       </div>
@@ -153,8 +210,18 @@ export function SettingsPage() {
         <button className={`tab-btn ${tab === 'lists' ? 'active' : ''}`} onClick={() => setTab('lists')}>
           {tr('settingsLists')}
         </button>
-        <button className={`tab-btn ${tab === 'import' ? 'active' : ''}`} onClick={() => setTab('import')}>
-          {tr('settingsImport')}
+        {isAdmin && (
+          <button className={`tab-btn ${tab === 'import' ? 'active' : ''}`} onClick={() => setTab('import')}>
+            {tr('settingsImport')}
+          </button>
+        )}
+        {isAdmin && (
+          <button className={`tab-btn ${tab === 'users' ? 'active' : ''}`} onClick={() => setTab('users')}>
+            {lang === 'ar' ? 'حسابات المستخدمين' : 'User Accounts'}
+          </button>
+        )}
+        <button className={`tab-btn ${tab === 'password' ? 'active' : ''}`} onClick={() => setTab('password')}>
+          {lang === 'ar' ? 'كلمة المرور' : 'Password'}
         </button>
       </div>
 
@@ -275,14 +342,14 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* Tab 3: Excel Import */}
-      {tab === 'import' && (
+      {/* Tab 3: Excel Import (Admin/Developer ONLY) */}
+      {tab === 'import' && isAdmin && (
         <div className="card" style={{ maxWidth: 680 }}>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
               {lang === 'ar'
-                ? 'ارفع شيت الإكسيل (.xlsx) لاستيراد السجلات التاريخية والمصانع والمعدات والفنيين وأيام الإجازات تلقائياً مع فحص مسبق (Dry-run) قبل الحفظ.'
-                : 'Upload your .xlsx workbook to import historical breakdowns, plants, machines, technicians, and days off with a dry-run preview first.'}
+                ? 'صلاحية المطور فقط: ارفع شيت الإكسيل (.xlsx) لاستيراد السجلات التاريخية والمصانع والمعدات والفنيين وأيام الإجازات تلقائياً مع فحص مسبق (Dry-run) قبل الحفظ.'
+                : 'Developer/Admin only: upload your .xlsx workbook to import historical data with a dry-run preview.'}
             </p>
 
             <label
@@ -298,7 +365,7 @@ export function SettingsPage() {
                 gap: 8,
               }}
             >
-              <Upload size={28} color="var(--primary-600)" />
+              <Upload size={28} />
               <span style={{ fontWeight: 600 }}>
                 {file ? file.name : lang === 'ar' ? 'اضغط لاختيار ملف Excel (.xlsx)' : 'Click to select an Excel (.xlsx) file'}
               </span>
@@ -331,7 +398,7 @@ export function SettingsPage() {
                     <div className="alert-warning">
                       {lang === 'ar'
                         ? `تم رصد ${dryRun.total_issues} ملاحظة بسيطة في بعض الصفوف (مثل مدة فارغة سيتم استيرادها كـ 0).`
-                        : `${dryRun.total_issues} minor data-quality note(s) detected (e.g. blank duration imported as 0).`}
+                        : `${dryRun.total_issues} minor data-quality note(s) detected.`}
                     </div>
                   )}
                   <div>
@@ -354,6 +421,150 @@ export function SettingsPage() {
                 </span>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: User Accounts (Admin/Developer ONLY) */}
+      {tab === 'users' && isAdmin && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <Users size={16} />
+                <span>{lang === 'ar' ? 'إضافة حساب جديد' : 'Create User Account'}</span>
+              </h2>
+            </div>
+            <div className="card-body">
+              <div className="form-grid-3" style={{ alignItems: 'end' }}>
+                <div className="field">
+                  <label className="field-label">{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</label>
+                  <input
+                    className="input"
+                    dir="ltr"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                    placeholder="eng2"
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">{lang === 'ar' ? 'الاسم المعروض' : 'Display Name'}</label>
+                  <input
+                    className="input"
+                    value={newUser.display_name}
+                    onChange={(e) => setNewUser({ ...newUser, display_name: e.target.value })}
+                    placeholder="م. خالد"
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">{lang === 'ar' ? 'كلمة المرور' : 'Password'}</label>
+                  <input
+                    type="password"
+                    className="input"
+                    dir="ltr"
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                    placeholder="••••••"
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 10, marginTop: 12, alignItems: 'center' }}>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={newUser.role}
+                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value as 'admin' | 'engineer' })}
+                >
+                  <option value="engineer">{lang === 'ar' ? 'مهندس (كل الصلاحيات عدا رفع Excel)' : 'Engineer (all except Excel import)'}</option>
+                  <option value="admin">{lang === 'ar' ? 'مطور / مدير (كل الصلاحيات + رفع Excel)' : 'Admin / Developer (full access)'}</option>
+                </select>
+                <button className="btn btn-primary btn-sm" onClick={createUser}>
+                  <Plus size={15} />
+                  <span>{lang === 'ar' ? 'إنشاء الحساب' : 'Create'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</th>
+                    <th>{lang === 'ar' ? 'الاسم' : 'Display Name'}</th>
+                    <th>{lang === 'ar' ? 'الصلاحية' : 'Role'}</th>
+                    <th>{tr('status')}</th>
+                    <th>{tr('actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usersList.map((u) => (
+                    <tr key={u.id}>
+                      <td className="num" style={{ fontWeight: 600 }}>{u.username}</td>
+                      <td>{u.display_name}</td>
+                      <td>
+                        <span className={`chip ${u.role === 'admin' ? 'chip-warning' : 'chip-neutral'}`}>
+                          {u.role === 'admin'
+                            ? lang === 'ar' ? 'مطور (كامل + Excel)' : 'Admin (Full + Excel)'
+                            : lang === 'ar' ? 'مهندس (بدون رفع Excel)' : 'Engineer (No Excel Import)'}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`chip ${u.is_active ? 'chip-success' : 'chip-neutral'}`}>
+                          {u.is_active ? tr('active') : tr('inactive')}
+                        </span>
+                      </td>
+                      <td>
+                        {u.id !== user?.id && (
+                          <button
+                            className="icon-btn"
+                            onClick={() => toggleUser(u)}
+                            title={u.is_active ? tr('deactivate') : tr('reactivate')}
+                          >
+                            {u.is_active ? <Power size={15} /> : <RotateCw size={15} />}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Change Password */}
+      {tab === 'password' && (
+        <div className="card" style={{ maxWidth: 480 }}>
+          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="field">
+              <label className="field-label">{lang === 'ar' ? 'كلمة المرور الحالية' : 'Current Password'}</label>
+              <input
+                type="password"
+                className="input"
+                dir="ltr"
+                value={passForm.current_password}
+                onChange={(e) => setPassForm({ ...passForm, current_password: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">{lang === 'ar' ? 'كلمة المرور الجديدة (6 أحرف على الأقل)' : 'New Password (min 6 chars)'}</label>
+              <input
+                type="password"
+                className="input"
+                dir="ltr"
+                value={passForm.new_password}
+                onChange={(e) => setPassForm({ ...passForm, new_password: e.target.value })}
+              />
+            </div>
+            <div>
+              <button className="btn btn-primary" onClick={changePassword}>
+                <KeyRound size={15} />
+                <span>{lang === 'ar' ? 'تحديث كلمة المرور' : 'Update Password'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

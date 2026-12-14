@@ -1,6 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../api/client';
+import { api, getAuthToken, setAuthToken } from '../api/client';
 import { Lang, t, TranslationKey } from '../i18n/translations';
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'engineer';
+}
 
 export interface AppSettings {
   classification_threshold_minutes: number;
@@ -20,6 +27,10 @@ interface AppContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   tr: (key: TranslationKey) => string;
+  user: AuthUser | null;
+  authLoading: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => void;
   settings: AppSettings;
   refreshSettings: () => Promise<void>;
   notify: (message: string, type?: ToastItem['type']) => void;
@@ -34,6 +45,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (saved === 'dark' || saved === 'light') return saved;
     return 'light';
   });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [settings, setSettings] = useState<AppSettings>({
     classification_threshold_minutes: 300,
     classification_boundary_rule: 'minor',
@@ -53,17 +66,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const refreshSettings = useCallback(async () => {
+    if (!getAuthToken()) return;
     try {
       const res = await api.get<{ data: AppSettings }>('/settings');
       if (res.data) setSettings(res.data);
     } catch {
-      // Keep default settings if server is momentarily unreachable
+      // Keep default settings if unreachable
     }
   }, []);
 
   useEffect(() => {
-    refreshSettings();
+    const checkSession = async () => {
+      const tok = getAuthToken();
+      if (!tok) {
+        setAuthLoading(false);
+        return;
+      }
+      try {
+        const res = await api.get<{ user: AuthUser }>('/auth/me');
+        setUser(res.user);
+        await refreshSettings();
+      } catch {
+        setAuthToken(null);
+        setUser(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+    checkSession();
+
+    const onExpired = () => setUser(null);
+    window.addEventListener('auth:expired', onExpired);
+    return () => window.removeEventListener('auth:expired', onExpired);
   }, [refreshSettings]);
+
+  const login = useCallback(
+    async (username: string, password: string) => {
+      const res = await api.post<{ token: string; user: AuthUser }>('/auth/login', { username, password });
+      setAuthToken(res.token);
+      setUser(res.user);
+      await refreshSettings();
+    },
+    [refreshSettings]
+  );
+
+  const logout = useCallback(() => {
+    setAuthToken(null);
+    setUser(null);
+  }, []);
 
   const notify = useCallback((message: string, type: ToastItem['type'] = 'success') => {
     const id = Date.now() + Math.random();
@@ -80,7 +130,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = useCallback(() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light')), []);
 
   return (
-    <AppContext.Provider value={{ lang, setLang, theme, toggleTheme, tr, settings, refreshSettings, notify }}>
+    <AppContext.Provider
+      value={{ lang, setLang, theme, toggleTheme, tr, user, authLoading, login, logout, settings, refreshSettings, notify }}
+    >
       {children}
       <div className="toast-container" aria-live="polite">
         {toasts.map((item) => (

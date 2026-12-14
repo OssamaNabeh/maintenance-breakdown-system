@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAuthRouter, requireAuth, seedDefaultUsers } from './auth.js';
 import { getDb } from './db.js';
 import { createAnalysisRouter } from './routes/analysis.js';
 import { createBreakdownsRouter } from './routes/breakdowns.js';
@@ -18,6 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export async function createApp(customDbPath, options = {}) {
   const db = await getDb(customDbPath);
+  await seedDefaultUsers(db);
   if (options.autoSeedDemo || process.env.SEED_DEMO === 'true') {
     await seedDemoIfEmpty(db);
   }
@@ -29,6 +31,11 @@ export async function createApp(customDbPath, options = {}) {
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', dialect: db.dialect, time: new Date().toISOString() });
   });
+
+  app.use('/api/auth', createAuthRouter(db));
+
+  // Protect all application endpoints behind authentication
+  app.use('/api', requireAuth);
 
   registerReferenceRoutes(app, db);
   app.use('/api/machines', createMachinesRouter(db));

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import XLSX from 'xlsx';
 import { logAudit } from '../db.js';
+import { requireAdmin } from '../auth.js';
 import { ApiError, ARABIC_MONTHS, buildUniqueKey, getSettings } from '../rules.js';
 
 const upload = multer({
@@ -75,7 +76,8 @@ export function createSettingsAndImportRouter(db) {
     }
   });
 
-  router.post('/import/excel', upload.single('file'), async (req, res, next) => {
+  // Restricted strictly to Developer/Admin role
+  router.post('/import/excel', requireAdmin, upload.single('file'), async (req, res, next) => {
     try {
       if (!req.file) {
         throw new ApiError(422, 'VALIDATION_FAILED', 'Please upload an .xlsx file.', 'file');

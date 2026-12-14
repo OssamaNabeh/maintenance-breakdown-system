@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { api } from '../api/client';
+import { api, getAuthToken } from '../api/client';
 import { useApp } from '../app/AppContext';
 import {
   ARABIC_MONTHS,
@@ -188,10 +188,11 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   };
 
   const monthNames = lang === 'ar' ? ARABIC_MONTHS : ENGLISH_MONTHS;
+  const tokParam = encodeURIComponent(getAuthToken() || '');
   const exportUrl =
     initialMode === 'monthly'
-      ? `/api/analysis/export?mode=monthly&year=${year}&month=${month}&group_by=${groupBy}`
-      : `/api/analysis/export?mode=up-to-date&year=${year}&group_by=${groupBy}`;
+      ? `/api/analysis/export?mode=monthly&year=${year}&month=${month}&group_by=${groupBy}&token=${tokParam}`
+      : `/api/analysis/export?mode=up-to-date&year=${year}&group_by=${groupBy}&token=${tokParam}`;
 
   // Availability % for equalizer bars
   const availabilityPct = useMemo(() => {

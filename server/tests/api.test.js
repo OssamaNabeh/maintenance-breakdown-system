@@ -9,10 +9,15 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
 const base = `http://127.0.0.1:${port}/api`;
 
-async function req(method, path, body) {
+let authToken = '';
+
+async function req(method, path, body, tokenOverride) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  const tok = tokenOverride !== undefined ? tokenOverride : authToken;
+  if (tok) headers.Authorization = `Bearer ${tok}`;
   const res = await fetch(`${base}${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json();
@@ -20,6 +25,30 @@ async function req(method, path, body) {
 }
 
 try {
+  // Auth T-00: Unauthenticated blocked -> 401
+  const unauth = await req('GET', '/plants', null, '');
+  assert.equal(unauth.status, 401);
+
+  // Login as Engineer -> can use all features EXCEPT Excel import
+  const engLogin = await req('POST', '/auth/login', { username: 'engineer', password: 'Eng@2026' }, '');
+  assert.equal(engLogin.status, 200);
+  assert.equal(engLogin.json.user.role, 'engineer');
+  const engToken = engLogin.json.token;
+
+  const engImportAttempt = await req('POST', '/import/excel', {}, engToken);
+  assert.equal(engImportAttempt.status, 403);
+  assert.equal(engImportAttempt.json.error.code, 'FORBIDDEN');
+
+  // Login as Admin (Developer) -> can access admin endpoints & Excel import
+  const adminLogin = await req('POST', '/auth/login', { username: 'osama', password: 'Osama@2026' }, '');
+  assert.equal(adminLogin.status, 200);
+  assert.equal(adminLogin.json.user.role, 'admin');
+  authToken = engToken; // Run all normal workflow tests as Engineer to prove Engineer has full non-import access!
+
+  const adminUsers = await req('GET', '/auth/users', null, adminLogin.json.token);
+  assert.equal(adminUsers.status, 200);
+  assert.equal(adminUsers.json.data.length, 2);
+
   // Seed minimal synthetic references
   const p = (await req('POST', '/plants', { name: 'Plant A' })).json.data;
   const d = (await req('POST', '/departments', { name: 'Dept 1' })).json.data;
@@ -165,7 +194,7 @@ try {
   assert.equal(marEmpty.rows[0].mttr.minor_only, null);
   assert.equal(marEmpty.rows[0].mtbf.minor_only, null);
 
-  console.log('ALL 12 BACKEND API TESTS PASSED!');
+  console.log('ALL 15 BACKEND AUTH & API TESTS PASSED!');
 } finally {
   server.close();
 }
