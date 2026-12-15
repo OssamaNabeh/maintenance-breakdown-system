@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import XLSX from 'xlsx';
 import { createApp } from '../src/index.js';
 
 const { app } = await createApp(':memory:');
@@ -224,7 +225,25 @@ try {
   assert.equal(cmpMach.items.length, 1);
   assert.equal(cmpMach.items[0].total_count, 5);
 
-  console.log('ALL 19 BACKEND AUTH, ANALYSIS & COMPARE TESTS PASSED!');
+  // Full 6-sheet Excel Export as Admin (same structure as original workbook)
+  const expRes = await fetch(`${base}/analysis/export?year=all`, {
+    headers: { Authorization: `Bearer ${adminLogin.json.token}` },
+  });
+  assert.equal(expRes.status, 200);
+  const expBuf = Buffer.from(await expRes.arrayBuffer());
+  const wb = XLSX.read(expBuf, { type: 'buffer' });
+  assert.deepEqual(wb.SheetNames, [
+    'Breakdown Log',
+    'UTD Breakdown Analysis',
+    'Monthly Breakdown Analysis',
+    'Duplicated breakdowns',
+    'Summary & graphs',
+    'Days Off',
+  ]);
+  const logJson = XLSX.utils.sheet_to_json(wb.Sheets['Breakdown Log']);
+  assert.equal(logJson.length, 5);
+
+  console.log('ALL 20 BACKEND AUTH, ANALYSIS, COMPARE & FULL EXCEL EXPORT TESTS PASSED!');
 } finally {
   server.close();
 }

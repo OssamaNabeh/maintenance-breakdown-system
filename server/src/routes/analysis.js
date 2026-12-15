@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import XLSX from 'xlsx';
 import { requireAdmin } from '../auth.js';
+import { buildFullExcelWorkbook } from '../exportWorkbook.js';
 import {
   ARABIC_MONTHS,
   classifyBreakdown,
@@ -699,67 +699,17 @@ export function createAnalysisRouter(db) {
     }
   });
 
-  // Excel Export restricted strictly to Developer/Admin so company data cannot be bulk-downloaded by others
+  // Full multi-sheet Excel Export (same structure as original workbook, scales to any row count) — Admin ONLY
   router.get('/export', requireAdmin, async (req, res, next) => {
     try {
-      const mode = String(req.query.mode || 'up-to-date');
-      const year = Number(req.query.year) || new Date().getFullYear();
-      const month = Number(req.query.month) || new Date().getMonth() + 1;
-      const groupBy = String(req.query.group_by || 'plant');
       const settings = await getSettings(db);
-
-      let from, to, avail;
-      if (mode === 'monthly') {
-        const mm = String(month).padStart(2, '0');
-        const calDays = getCalendarDays(year, month);
-        from = `${year}-${mm}-01`;
-        to = `${year}-${mm}-${String(calDays).padStart(2, '0')}`;
-        avail = await getAvailableMinutesForMonth(db, year, month, settings.hours_per_day);
-      } else {
-        const range = getUpToDateRange(year);
-        from = range.from;
-        to = range.to;
-        avail = await getAvailableMinutesForUpToDate(db, year, from, to, settings.hours_per_day);
-      }
-
-      const records = await db.all(
-        `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
-        [from, to]
-      );
-
-      const block = await computeBlock(db, records, avail.available_minutes, groupBy, settings);
-      const sheetRows = block.rows.map((r) => ({
-        Group: r.group_label,
-        'Repair Time (min)': r.repair_time.minor_only,
-        'Repair Share (%)': r.repair_time.share != null ? +(r.repair_time.share * 100).toFixed(1) : '',
-        'MTTR (min)': r.mttr.minor_only ?? '',
-        'MTBF (min)': r.mtbf.minor_only ?? '',
-        'Major Duration': r.major.duration,
-        'Major Count': r.major.count,
-        'Major (%)': r.major.share != null ? +(r.major.share * 100).toFixed(1) : '',
-        'Minor Duration': r.minor.duration,
-        'Minor Count': r.minor.count,
-        'Minor (%)': r.minor.share != null ? +(r.minor.share * 100).toFixed(1) : '',
-        'Prod Effect Duration': r.production_effect.duration,
-        'Prod Effect Count': r.production_effect.count,
-        'Prod Effect (%)': r.production_effect.share != null ? +(r.production_effect.share * 100).toFixed(1) : '',
-        'No Effect Duration': r.no_production_effect.duration,
-        'No Effect Count': r.no_production_effect.count,
-        'No Effect (%)': r.no_production_effect.share != null ? +(r.no_production_effect.share * 100).toFixed(1) : '',
-      }));
-
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(sheetRows);
-      XLSX.utils.book_append_sheet(wb, ws, 'Analysis');
-      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-
-      const fname =
-        mode === 'monthly'
-          ? `breakdown-analysis-${year}-${String(month).padStart(2, '0')}-${groupBy}.xlsx`
-          : `breakdown-analysis-utd-${year}-${groupBy}.xlsx`;
+      const { buf, filename } = await buildFullExcelWorkbook(db, settings, {
+        yearParam: req.query.year,
+        monthParam: req.query.month,
+      });
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(buf);
     } catch (err) {
       next(err);
