@@ -137,7 +137,7 @@ export function LoginPage() {
               <span>{lang === 'ar' ? 'صلاحيات حسب الحساب' : 'Role-based access'}</span>
             </span>
             <span dir="ltr">
-              Developed by <strong style={{ color: 'var(--text)' }}>Osama Nabih</strong>
+              Developed by <strong style={{ color: 'var(--text)' }}>Eng.Osama Nabih</strong>
             </span>
           </div>
         </div>

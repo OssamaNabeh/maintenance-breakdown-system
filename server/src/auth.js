@@ -69,7 +69,7 @@ export async function seedDefaultUsers(db) {
 
   await db.insertIgnore(
     `INSERT INTO users (username, display_name, password_hash, role, is_active) VALUES (?, ?, ?, ?, 1)`,
-    ['osama', 'Osama Nabih', hashPassword(adminPass), 'admin']
+    ['osama', 'Eng.Osama Nabih', hashPassword(adminPass), 'admin']
   );
   await db.insertIgnore(
     `INSERT INTO users (username, display_name, password_hash, role, is_active) VALUES (?, ?, ?, ?, 1)`,

@@ -183,7 +183,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="page-content">{children}</main>
 
       <footer className="app-footer">
-        Developed by <strong>Osama Nabih</strong>
+        Developed by <strong>Eng.Osama Nabih</strong>
       </footer>
 
       {/* Mobile Bottom Navigation */}

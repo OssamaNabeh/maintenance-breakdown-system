@@ -32,7 +32,7 @@ export function SplashScreen() {
         <div className="splash-divider" />
         <div className="splash-credit">
           <span>Developed by</span>
-          <strong>Osama Nabih</strong>
+          <strong>Eng.Osama Nabih</strong>
         </div>
       </div>
     </div>
