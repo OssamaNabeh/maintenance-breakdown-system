@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import JSZip from 'jszip';
 import XLSX from 'xlsx';
 import { createApp } from '../src/index.js';
 
@@ -225,8 +226,8 @@ try {
   assert.equal(cmpMach.items.length, 1);
   assert.equal(cmpMach.items[0].total_count, 5);
 
-  // Full 6-sheet Excel Export as Admin (same structure as original workbook)
-  const expRes = await fetch(`${base}/analysis/export?year=all`, {
+  // Full 6-sheet Excel Export as Admin (with LIVE formulas & 4 native OpenXML charts)
+  const expRes = await fetch(`${base}/analysis/export?year=2026`, {
     headers: { Authorization: `Bearer ${adminLogin.json.token}` },
   });
   assert.equal(expRes.status, 200);
@@ -240,10 +241,23 @@ try {
     'Summary & graphs',
     'Days Off',
   ]);
-  const logJson = XLSX.utils.sheet_to_json(wb.Sheets['Breakdown Log']);
-  assert.equal(logJson.length, 5);
+  // Verify LIVE Excel formulas exist!
+  assert.ok(wb.Sheets['Breakdown Log']['K3']?.f?.includes('IF('), 'Log classification must be a live IF formula');
+  assert.ok(wb.Sheets['UTD Breakdown Analysis']['C6']?.f?.includes('SUMIFS('), 'UTD Repair Time must be a live SUMIFS formula');
+  assert.ok(wb.Sheets['Monthly Breakdown Analysis']['C6']?.f?.includes('SUMIFS('), 'Monthly Repair Time must be a live SUMIFS formula');
+  assert.ok(wb.Sheets['Days Off']['E2']?.f === 'C2-D2', 'Days Off working days must be live formula C2-D2');
+  assert.ok(wb.Sheets['Summary & graphs']['B3']?.f?.includes('AVERAGEIFS('), 'Summary & graphs must have live AVERAGEIFS formula');
 
-  console.log('ALL 20 BACKEND AUTH, ANALYSIS, COMPARE & FULL EXCEL EXPORT TESTS PASSED!');
+  // Verify 4 native Excel charts & drawing exist inside the .xlsx archive
+  const zip = await JSZip.loadAsync(expBuf);
+  assert.ok(zip.file('xl/charts/chart1.xml'), 'chart1.xml missing');
+  assert.ok(zip.file('xl/charts/chart2.xml'), 'chart2.xml missing');
+  assert.ok(zip.file('xl/charts/chart3.xml'), 'chart3.xml missing');
+  assert.ok(zip.file('xl/charts/chart4.xml'), 'chart4.xml missing');
+  assert.ok(zip.file('xl/drawings/drawing1.xml'), 'drawing1.xml missing');
+  assert.ok(zip.file('xl/worksheets/_rels/sheet5.xml.rels'), 'sheet5 rels missing');
+
+  console.log('ALL 21 BACKEND AUTH, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
 } finally {
   server.close();
 }
