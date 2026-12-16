@@ -3,7 +3,8 @@ import multer from 'multer';
 import XLSX from 'xlsx';
 import { auditMeta, logAudit } from '../db.js';
 import { requireAdmin } from '../auth.js';
-import { ApiError, ARABIC_MONTHS, buildUniqueKey, getSettings } from '../rules.js';
+import { generateBackupWorkbook } from '../backupWorkbook.js';
+import { ApiError, ARABIC_MONTHS, buildUniqueKey, getSettings, normalizeArabic } from '../rules.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -58,6 +59,19 @@ export function createSettingsAndImportRouter(db) {
       });
       await logAudit(db, 'system', null, 'reset_data', null, { wiped: true }, auditMeta(req));
       res.json({ ok: true, message: 'All operational data has been cleared. User accounts and settings were preserved.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin-only: download complete luxury Backup Excel (.xlsx) with Breakdowns, Days Off, Duplicate Notes & Master Lists
+  router.get('/admin/backup-excel', requireAdmin, async (req, res, next) => {
+    try {
+      const { buf, filename, summary } = await generateBackupWorkbook(db);
+      await logAudit(db, 'backup', null, 'export_backup_excel', null, summary, auditMeta(req));
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buf);
     } catch (err) {
       next(err);
     }
@@ -123,7 +137,7 @@ export function createSettingsAndImportRouter(db) {
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
 
       let headerIdx = -1;
-      for (let i = 0; i < Math.min(rows.length, 10); i++) {
+      for (let i = 0; i < Math.min(rows.length, 25); i++) {
         const line = (rows[i] || []).map((c) => String(c ?? '').trim());
         if (line.some((c) => c.includes('المصنع') || c.toLowerCase() === 'plant')) {
           headerIdx = i;
@@ -228,6 +242,116 @@ export function createSettingsAndImportRouter(db) {
         });
       }
 
+      // Also parse separate 'Days Off' / 'أيام الإجازات' worksheet if present (e.g. Backup or Analysis export)
+      const daysOffSheetName = wb.SheetNames.find(
+        (n) => n.toLowerCase().includes('days off') || n.includes('الإجازات') || n.includes('الاجازات')
+      );
+      if (daysOffSheetName && daysOffSheetName !== firstSheetName) {
+        const doRows = XLSX.utils.sheet_to_json(wb.Sheets[daysOffSheetName], { header: 1, defval: null, raw: true });
+        let doHdrIdx = -1;
+        for (let i = 0; i < Math.min(doRows.length, 10); i++) {
+          const line = (doRows[i] || []).map((c) => String(c ?? '').trim().toLowerCase());
+          if (line.some((c) => c === 'year' || c.includes('السنة'))) {
+            doHdrIdx = i;
+            break;
+          }
+        }
+        if (doHdrIdx >= 0) {
+          const dHeaders = (doRows[doHdrIdx] || []).map((c) => String(c ?? '').trim().toLowerCase());
+          const cY = dHeaders.findIndex((h) => h === 'year' || h.includes('السنة'));
+          const cM = dHeaders.findIndex((h) => h === 'month' || h.includes('الشهر'));
+          const cOff = dHeaders.findIndex((h) => h.includes('day off') || h.includes('إجاز') || h.includes('اجاز'));
+          if (cY >= 0 && cM >= 0 && cOff >= 0) {
+            const seenDo = new Set(daysOffRows.map((x) => `${x.year}-${x.month}`));
+            for (let r = doHdrIdx + 1; r < doRows.length; r++) {
+              const row = doRows[r] || [];
+              const dy = Number(row[cY]);
+              const dmRaw = String(row[cM] ?? '').trim();
+              const dOff = row[cOff];
+              if (dy >= 2000 && dy <= 2100 && dmRaw && dOff !== null && dOff !== '') {
+                const mIdx = ARABIC_MONTHS.indexOf(dmRaw);
+                const mNum = mIdx >= 0 ? mIdx + 1 : Number(dmRaw);
+                if (mNum >= 1 && mNum <= 12 && Number(dOff) > 0 && !seenDo.has(`${dy}-${mNum}`)) {
+                  daysOffRows.push({ year: dy, month: mNum, days_off: Number(dOff) });
+                  seenDo.add(`${dy}-${mNum}`);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Also parse 'Duplicate Notes' or 'Duplicated breakdowns' worksheet for Root Cause & Action Plans
+      const dupNotesToRestore = new Map();
+      for (const sName of wb.SheetNames) {
+        const lower = sName.toLowerCase();
+        if (!lower.includes('duplicate')) continue;
+        const nRows = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: null, raw: true });
+        let nHdrIdx = -1;
+        for (let i = 0; i < Math.min(nRows.length, 10); i++) {
+          const line = (nRows[i] || []).map((c) => String(c ?? '').trim().toLowerCase());
+          if (line.some((c) => c.includes('root cause'))) {
+            nHdrIdx = i;
+            break;
+          }
+        }
+        if (nHdrIdx >= 0) {
+          const nh = (nRows[nHdrIdx] || []).map((c) => String(c ?? '').trim().toLowerCase());
+          const cKey = nh.findIndex((h) => h.includes('unique key'));
+          const cPlan = nh.findIndex((h) => h.includes('root cause'));
+          const cMach = nh.findIndex((h) => h.includes('رقم المعدة') || h === 'machine');
+          const cDesc = nh.findIndex((h) => h.includes('توصيف العطل') || h === 'description');
+          if (cPlan >= 0 && (cKey >= 0 || (cMach >= 0 && cDesc >= 0))) {
+            for (let r = nHdrIdx + 1; r < nRows.length; r++) {
+              const row = nRows[r] || [];
+              const plan = String(row[cPlan] ?? '').trim();
+              if (!plan) continue;
+              let normKey = '';
+              if (cMach >= 0 && cDesc >= 0 && row[cMach] && row[cDesc]) {
+                normKey = buildUniqueKey(String(row[cMach]), String(row[cDesc]));
+              } else if (cKey >= 0 && row[cKey]) {
+                const rawK = String(row[cKey]);
+                if (rawK.includes('|')) {
+                  const [p1, ...rest] = rawK.split('|');
+                  normKey = `${normalizeArabic(p1)} | ${normalizeArabic(rest.join('|'))}`;
+                } else {
+                  normKey = rawK.trim();
+                }
+              }
+              if (normKey) dupNotesToRestore.set(normKey, plan);
+            }
+          }
+        }
+      }
+
+      // Also parse 'Master Lists' worksheet if present (preserves zero-breakdown machines/technicians & active states)
+      const masterEntities = [];
+      const masterSheetName = wb.SheetNames.find((n) => n.toLowerCase() === 'master lists');
+      if (masterSheetName) {
+        const mRows = XLSX.utils.sheet_to_json(wb.Sheets[masterSheetName], { header: 1, defval: null, raw: true });
+        for (let r = 1; r < mRows.length; r++) {
+          const row = mRows[r] || [];
+          const ent = String(row[0] ?? '').trim();
+          const name = String(row[1] ?? '').trim();
+          if (!ent || !name) continue;
+          const plant = String(row[2] ?? '').trim();
+          const deptOrCat = String(row[3] ?? '').trim();
+          const mType = String(row[4] ?? '').trim();
+          const activeRaw = String(row[5] ?? 'نعم').trim().toLowerCase();
+          const isActive = activeRaw === 'لا' || activeRaw === 'no' || activeRaw === 'false' || activeRaw === '0' ? 0 : 1;
+          masterEntities.push({ ent, name, plant, deptOrCat, mType, isActive });
+          if (ent === 'Plant') plantsSet.add(name);
+          else if (ent === 'Department') deptsSet.add(name);
+          else if (ent === 'Machine Type') typesSet.add(name);
+          else if (ent === 'Machine') {
+            machinesSet.add(name);
+            if (plant) plantsSet.add(plant);
+            if (deptOrCat) deptsSet.add(deptOrCat);
+            if (mType) typesSet.add(mType);
+          } else if (ent === 'Technician') techsSet.add(name);
+        }
+      }
+
       if (mode === 'dry_run') {
         return res.json({
           mode: 'dry_run',
@@ -272,9 +396,19 @@ export function createSettingsAndImportRouter(db) {
         for (const t of typesSet) typeIds.set(t, await ensureRef('machine_types', t));
 
         const machineStats = new Map();
+        for (const me of masterEntities) {
+          if (me.ent === 'Machine' && me.name) {
+            machineStats.set(me.name, {
+              plant: me.plant,
+              dept: me.deptOrCat,
+              type: me.mType,
+              isActive: me.isActive,
+            });
+          }
+        }
         for (const rec of parsed) {
           if (!rec.machine || machineStats.has(rec.machine)) continue;
-          machineStats.set(rec.machine, { plant: rec.plant, dept: rec.dept, type: rec.mType });
+          machineStats.set(rec.machine, { plant: rec.plant, dept: rec.dept, type: rec.mType, isActive: 1 });
         }
 
         const machineIds = new Map();
@@ -371,6 +505,30 @@ export function createSettingsAndImportRouter(db) {
               d.month,
               d.days_off,
             ]);
+          }
+        }
+
+        for (const [uKey, plan] of dupNotesToRestore.entries()) {
+          await tx.run(
+            `INSERT INTO duplicate_notes (unique_key, root_cause_action_plan, updated_at)
+             VALUES (?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(unique_key) DO UPDATE SET root_cause_action_plan = excluded.root_cause_action_plan, updated_at = CURRENT_TIMESTAMP`,
+            [uKey, plan]
+          );
+        }
+
+        for (const me of masterEntities) {
+          if (me.ent === 'Plant') {
+            await tx.run('UPDATE plants SET is_active = ? WHERE name = ?', [me.isActive, me.name]);
+          } else if (me.ent === 'Department') {
+            await tx.run('UPDATE departments SET is_active = ? WHERE name = ?', [me.isActive, me.name]);
+          } else if (me.ent === 'Machine Type') {
+            await tx.run('UPDATE machine_types SET is_active = ? WHERE name = ?', [me.isActive, me.name]);
+          } else if (me.ent === 'Machine') {
+            await tx.run('UPDATE machines SET is_active = ? WHERE name = ?', [me.isActive, me.name]);
+          } else if (me.ent === 'Technician') {
+            const cat = ['person', 'department', 'external_company'].includes(me.deptOrCat) ? me.deptOrCat : 'person';
+            await tx.run('UPDATE technicians SET party_type = ?, is_active = ? WHERE name = ?', [cat, me.isActive, me.name]);
           }
         }
       });

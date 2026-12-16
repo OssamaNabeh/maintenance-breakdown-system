@@ -13,6 +13,7 @@
     "build": "npm run build --prefix client",
     "start": "node server/src/index.js",
     "start:demo": "node server/src/seedDemo.js && node server/src/index.js",
+    "backup": "node server/scripts/runBackup.js",
     "test:api": "node server/tests/api.test.js"
   },
   "dependencies": {

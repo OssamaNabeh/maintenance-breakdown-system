@@ -1,0 +1,44 @@
+name: Daily Backup to Google Drive
+
+on:
+  schedule:
+    # Runs automatically every day at 00:00 UTC (02:00 AM Egypt Time / Africa/Cairo)
+    # Also touches Supabase PostgreSQL daily so the Free-tier database never auto-pauses.
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: 'Number of days to keep daily Excel backups in Google Drive before auto-cleanup'
+        required: false
+        default: '60'
+
+permissions:
+  contents: read
+
+jobs:
+  backup-to-drive:
+    name: Export Luxury Excel Backup & Upload to Google Drive
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Generate Excel Backup from Supabase & Sync to Google Drive
+        env:
+          REQUIRE_DRIVE_UPLOAD: 'true'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DRIVE_WEBHOOK_URL: ${{ secrets.DRIVE_WEBHOOK_URL }}
+          DRIVE_BACKUP_KEY: ${{ secrets.DRIVE_BACKUP_KEY }}
+          BACKUP_RETENTION_DAYS: ${{ inputs.retention_days || '60' }}
+        run: npm run backup

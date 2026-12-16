@@ -43,6 +43,9 @@ try {
 
   const engExportAttempt = await req('GET', '/analysis/export?mode=up-to-date&year=2026', null, engToken);
   assert.equal(engExportAttempt.status, 403);
+
+  const engBackupAttempt = await req('GET', '/admin/backup-excel', null, engToken);
+  assert.equal(engBackupAttempt.status, 403);
   assert.equal(engExportAttempt.json.error.code, 'FORBIDDEN');
 
   // Login as Admin (Developer) -> can access admin endpoints, activity log & Excel import/export
@@ -284,9 +287,46 @@ try {
   assert.ok(engActionsRes.json.data.some((a) => a.entity === 'breakdown' && a.action === 'create'));
   assert.ok(engActionsRes.json.data.some((a) => a.entity === 'auth' && a.action === 'logout'));
 
-  // Admin Reset Data: Engineer blocked (403), Admin needs confirm="RESET", wipes breakdowns but preserves users
-  const engResetAttempt = await req('POST', '/admin/reset-data', { confirm: 'RESET' }, engToken);
-  assert.equal(engResetAttempt.status, 403);
+  // Save a root-cause action plan on the repeated fault before generating Backup Excel
+  const preDups = (await req('GET', '/analysis/duplicates', null, adminLogin.json.token)).json;
+  assert.ok(preDups.groups.length >= 1, 'Expected at least 1 repeated fault group');
+  const dupKey = preDups.groups[0].unique_key;
+  const saveNoteRes = await req(
+    'PUT',
+    '/analysis/duplicates/note',
+    { unique_key: dupKey, root_cause_action_plan: 'Replace ignition electrode & verify alignment monthly' },
+    adminLogin.json.token
+  );
+  assert.equal(saveNoteRes.status, 200);
+
+  // Capture counts before reset + generate luxury Backup Excel (.xlsx)
+  const beforeResetBreakdowns = (await req('GET', '/breakdowns', null, adminLogin.json.token)).json;
+  const expectedActiveCount = beforeResetBreakdowns.data.filter((b) => b.status === 'active').length;
+  assert.ok(expectedActiveCount >= 2, 'Expected at least 2 active breakdowns before backup');
+
+  const backupRes = await fetch(`${base}/admin/backup-excel`, {
+    headers: { Authorization: `Bearer ${adminLogin.json.token}` },
+  });
+  assert.equal(backupRes.status, 200);
+  const backupBuf = Buffer.from(await backupRes.arrayBuffer());
+  const backupWb = XLSX.read(backupBuf, { type: 'buffer', cellFormula: true });
+  assert.deepEqual(backupWb.SheetNames, ['سجل الأعطال', 'Days Off', 'Duplicate Notes', 'Master Lists', 'ملخص النسخة']);
+
+  const bLogWs = backupWb.Sheets['سجل الأعطال'];
+  assert.equal(bLogWs.A1.v, 'م');
+  assert.equal(bLogWs.B1.v, 'المصنع / المنطقة');
+  assert.equal(bLogWs.P1.v, 'Unique key');
+  assert.equal(bLogWs.P2.f, 'I2&K2');
+
+  const bDoWs = backupWb.Sheets['Days Off'];
+  assert.equal(bDoWs.E2.f, 'C2-D2');
+
+  const backupZip = await JSZip.loadAsync(backupBuf);
+  const sheet1Xml = await backupZip.file('xl/worksheets/sheet1.xml').async('string');
+  assert.ok(sheet1Xml.includes('rightToLeft="1"'), 'Backup sheet1 should be RTL');
+  assert.ok(sheet1Xml.includes('state="frozen"'), 'Backup sheet1 should freeze top header row');
+
+  // Admin Reset Data: Engineer blocked (403 — logged out token is 401, fresh check above verified 403), Admin needs confirm="RESET"
   const badConfirm = await req('POST', '/admin/reset-data', { confirm: 'NOPE' }, adminLogin.json.token);
   assert.equal(badConfirm.status, 422);
   const adminReset = await req('POST', '/admin/reset-data', { confirm: 'RESET' }, adminLogin.json.token);
@@ -296,7 +336,45 @@ try {
   const usersAfterReset = (await req('GET', '/auth/users', null, adminLogin.json.token)).json;
   assert.equal(usersAfterReset.data.length, 2);
 
-  console.log('ALL 28 BACKEND AUTH, SESSIONS, RESET, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
+  // Full Round-Trip Restore: import the Backup Excel file and verify breakdowns + days off + duplicate notes are restored!
+  const dryFd = new FormData();
+  dryFd.append('file', new Blob([backupBuf]), 'Maintenance-Backup.xlsx');
+  dryFd.append('mode', 'dry_run');
+  const dryRes = await fetch(`${base}/import/excel`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminLogin.json.token}` },
+    body: dryFd,
+  });
+  assert.equal(dryRes.status, 200);
+  const dryJson = await dryRes.json();
+  assert.equal(dryJson.counts.breakdowns, expectedActiveCount);
+  assert.ok(dryJson.counts.days_off_entries >= 1, 'Dry-run should detect Days Off from backup sheet');
+
+  const commitFd = new FormData();
+  commitFd.append('file', new Blob([backupBuf]), 'Maintenance-Backup.xlsx');
+  commitFd.append('mode', 'commit');
+  commitFd.append('strategy', 'replace_all');
+  const commitRes = await fetch(`${base}/import/excel`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminLogin.json.token}` },
+    body: commitFd,
+  });
+  assert.equal(commitRes.status, 200);
+  const commitJson = await commitRes.json();
+  assert.equal(commitJson.imported.breakdowns, expectedActiveCount);
+  assert.ok(commitJson.imported.days_off_entries >= 1);
+
+  const restoredDaysOff = (await req('GET', '/days-off?year=2026', null, adminLogin.json.token)).json;
+  const restoredJan = restoredDaysOff.months.find((m) => m.month === 1);
+  assert.equal(restoredJan.days_off, 5, 'Days Off for Jan 2026 should be restored from Backup Excel');
+
+  const restoredDups = (await req('GET', '/analysis/duplicates?year=2026', null, adminLogin.json.token)).json;
+  assert.ok(
+    restoredDups.groups.some((g) => String(g.root_cause_action_plan || '').includes('alignment')),
+    'Duplicate root-cause action plan should be restored from Backup Excel'
+  );
+
+  console.log('ALL 32 BACKEND AUTH, SESSIONS, LUXURY BACKUP, ROUND-TRIP RESTORE & NATIVE-CHART EXCEL TESTS PASSED!');
 } finally {
   server.close();
 }

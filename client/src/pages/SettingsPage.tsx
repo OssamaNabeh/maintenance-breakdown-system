@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
-import { api } from '../api/client';
+import { CheckCircle2, Download, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
+import { api, getAuthToken } from '../api/client';
 import { useApp } from '../app/AppContext';
 import { formatNumber } from '../i18n/translations';
 
@@ -192,6 +192,35 @@ export function SettingsPage() {
     }
   };
 
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const downloadBackupExcel = async () => {
+    setDownloadingBackup(true);
+    try {
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/backup-excel', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Failed to generate backup');
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/);
+      const fname = match ? match[1] : `Maintenance-Backup-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      notify(lang === 'ar' ? 'تم تحميل النسخة الاحتياطية الكاملة بنجاح!' : 'Full Backup Excel downloaded!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Backup download failed', 'error');
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
+
   const createUser = async () => {
     try {
       await api.post('/auth/users', newUser);
@@ -378,10 +407,45 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* Tab 3: Excel Import (Admin/Developer ONLY) */}
+      {/* Tab 3: Excel Import & Backup (Admin/Developer ONLY) */}
       {tab === 'import' && isAdmin && (
         <div className="card" style={{ maxWidth: 680 }}>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '12px 14px',
+                borderRadius: 10,
+                background: 'var(--bg-app)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div style={{ fontSize: 13 }}>
+                <strong>{lang === 'ar' ? 'نسخة احتياطية فورية (Excel Backup)' : 'Instant Full Backup (Excel)'}</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                  {lang === 'ar'
+                    ? 'شاملة سجل الأعطال + أيام الإجازات + خطط الأعطال المتكررة + القوائم المرجعية.'
+                    : 'Includes Breakdown Log + Days Off + Duplicate Notes + Master Lists.'}
+                </div>
+              </div>
+              <button className="btn btn-primary" disabled={downloadingBackup} onClick={downloadBackupExcel}>
+                <Download size={16} />
+                <span>
+                  {downloadingBackup
+                    ? lang === 'ar'
+                      ? 'جاري التجهيز...'
+                      : 'Preparing...'
+                    : lang === 'ar'
+                      ? 'تحميل نسخة احتياطية (.xlsx)'
+                      : 'Download Backup (.xlsx)'}
+                </span>
+              </button>
+            </div>
+
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
               {lang === 'ar'
                 ? 'صلاحية المطور فقط: ارفع شيت الإكسيل (.xlsx) لاستيراد السجلات التاريخية والمصانع والمعدات والفنيين وأيام الإجازات تلقائياً مع فحص مسبق (Dry-run) قبل الحفظ.'
@@ -429,6 +493,7 @@ export function SettingsPage() {
                     <div>{tr('machineType')}: <strong>{dryRun.counts.machine_types}</strong></div>
                     <div>{tr('navMachines')}: <strong>{dryRun.counts.machines}</strong></div>
                     <div>{tr('navTechnicians')}: <strong>{dryRun.counts.technicians}</strong></div>
+                    <div>{tr('navDaysOff')}: <strong>{dryRun.counts.days_off_entries}</strong></div>
                   </div>
                   {dryRun.total_issues > 0 && (
                     <div className="alert-warning">
