@@ -43,7 +43,7 @@ async function main() {
   const dbUrl = (process.env.DATABASE_URL || '').trim();
   const webhookUrl = (process.env.DRIVE_WEBHOOK_URL || '').trim();
   const backupKey = (process.env.DRIVE_BACKUP_KEY || '').trim();
-  const retentionDays = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS || 60) || 60);
+  const retentionDays = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS || 90) || 90);
 
   if (requireCloud) {
     const missing = [];

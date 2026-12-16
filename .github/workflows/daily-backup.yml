@@ -10,7 +10,7 @@ on:
       retention_days:
         description: 'Number of days to keep daily Excel backups in Google Drive before auto-cleanup'
         required: false
-        default: '60'
+        default: '90'
 
 permissions:
   contents: read
@@ -40,5 +40,5 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DRIVE_WEBHOOK_URL: ${{ secrets.DRIVE_WEBHOOK_URL }}
           DRIVE_BACKUP_KEY: ${{ secrets.DRIVE_BACKUP_KEY }}
-          BACKUP_RETENTION_DAYS: ${{ inputs.retention_days || '60' }}
+          BACKUP_RETENTION_DAYS: ${{ inputs.retention_days || '90' }}
         run: npm run backup

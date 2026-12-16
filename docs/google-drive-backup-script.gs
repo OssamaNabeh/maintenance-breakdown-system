@@ -59,8 +59,8 @@ function doPost(e) {
       );
     }
 
-    // تنظيف تلقائي للنسخ الأقدم من عدد أيام الاحتفاظ (الافتراضي 60 يوم) عشان المساحة ما تتمليش
-    const retentionDays = Math.max(1, Number(body.retentionDays || 60));
+    // تنظيف تلقائي للنسخ الأقدم من عدد أيام الاحتفاظ (الافتراضي 90 يوم) عشان المساحة ما تتمليش
+    const retentionDays = Math.max(1, Number(body.retentionDays || 90));
     const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
     let deletedOldCount = 0;
 
