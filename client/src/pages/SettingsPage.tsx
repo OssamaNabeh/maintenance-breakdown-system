@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, KeyRound, Plus, Power, RotateCw, Save, Trash2, Upload, Users } from 'lucide-react';
 import { api } from '../api/client';
 import { useApp } from '../app/AppContext';
 import { formatNumber } from '../i18n/translations';
@@ -38,6 +38,7 @@ interface DryRunResult {
   sheet: string;
   counts: {
     breakdowns: number;
+    skipped_duplicates?: number;
     plants: number;
     departments: number;
     machine_types: number;
@@ -83,7 +84,10 @@ export function SettingsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResult | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importStrategy, setImportStrategy] = useState<'skip_duplicates' | 'replace_all'>('skip_duplicates');
   const [importDone, setImportDone] = useState<DryRunResult['counts'] | null>(null);
+  const [resetText, setResetText] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   // Users management & activity state (Admin only)
   const [usersList, setUsersList] = useState<UserRow[]>([]);
@@ -178,6 +182,7 @@ export function SettingsPage() {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('mode', 'commit');
+      fd.append('strategy', importStrategy);
       const res = await api.post<{ imported: DryRunResult['counts'] }>('/import/excel', fd);
       setImportDone(res.imported);
       setDryRun(null);
@@ -186,6 +191,26 @@ export function SettingsPage() {
       notify(err instanceof Error ? err.message : 'Import failed', 'error');
     } finally {
       setImporting(false);
+    }
+  };
+
+  const resetDatabase = async () => {
+    if (resetText.trim().toUpperCase() !== 'RESET') return;
+    setResetting(true);
+    try {
+      await api.post('/admin/reset-data', { confirm: 'RESET' });
+      setResetText('');
+      setDryRun(null);
+      setImportDone(null);
+      notify(
+        lang === 'ar'
+          ? 'تم مسح كل البيانات التشغيلية بنجاح! الحسابات والإعدادات محفوظة وجاهز لرفع الملف الأصلي.'
+          : 'All operational data cleared! User accounts and settings were preserved.'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Reset failed', 'error');
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -434,10 +459,47 @@ export function SettingsPage() {
                         : `${dryRun.total_issues} minor data-quality note(s) detected.`}
                     </div>
                   )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="importStrategy"
+                        checked={importStrategy === 'skip_duplicates'}
+                        onChange={() => setImportStrategy('skip_duplicates')}
+                      />
+                      <span>
+                        {lang === 'ar'
+                          ? 'إضافة على الموجود مع تخطي الأعطال المرفوعة سابقاً (آمن — بدون تكرار)'
+                          : 'Append to existing data & skip exact duplicates (Safe)'}
+                      </span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', color: '#E11D48' }}>
+                      <input
+                        type="radio"
+                        name="importStrategy"
+                        checked={importStrategy === 'replace_all'}
+                        onChange={() => setImportStrategy('replace_all')}
+                      />
+                      <span>
+                        {lang === 'ar'
+                          ? 'مسح كل البيانات القديمة واستبدالها بهذا الملف بالكامل (Replace All)'
+                          : 'Wipe all existing data and replace with this file (Replace All)'}
+                      </span>
+                    </label>
+                  </div>
+
                   <div>
                     <button className="btn btn-primary" disabled={importing} onClick={commitImport}>
                       <CheckCircle2 size={16} />
-                      <span>{lang === 'ar' ? 'تأكيد الاستيراد وحفظ البيانات' : 'Confirm & Import Data'}</span>
+                      <span>
+                        {importStrategy === 'replace_all'
+                          ? lang === 'ar'
+                            ? 'مسح القديم واستيراد الملف'
+                            : 'Wipe & Import File'
+                          : lang === 'ar'
+                            ? 'تأكيد الاستيراد وحفظ البيانات'
+                            : 'Confirm & Import Data'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -449,11 +511,58 @@ export function SettingsPage() {
                 <CheckCircle2 size={18} />
                 <span>
                   {lang === 'ar'
-                    ? `تم استيراد ${importDone.breakdowns} عطل و ${importDone.machines} معدة و ${importDone.technicians} فني بنجاح!`
-                    : `Imported ${importDone.breakdowns} breakdowns, ${importDone.machines} machines, and ${importDone.technicians} technicians!`}
+                    ? `تم استيراد ${importDone.breakdowns} عطل${importDone.skipped_duplicates ? ` (تم تخطي ${importDone.skipped_duplicates} مكرر)` : ''} و ${importDone.machines} معدة و ${importDone.technicians} فني بنجاح!`
+                    : `Imported ${importDone.breakdowns} breakdowns${importDone.skipped_duplicates ? ` (${importDone.skipped_duplicates} duplicates skipped)` : ''}, ${importDone.machines} machines, and ${importDone.technicians} technicians!`}
                 </span>
               </div>
             )}
+
+            {/* Admin-only Danger Zone: Reset Operational Data */}
+            <div
+              style={{
+                marginTop: 8,
+                padding: 16,
+                borderRadius: 10,
+                border: '1px solid rgba(225, 29, 72, 0.35)',
+                background: 'rgba(225, 29, 72, 0.04)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#E11D48', fontWeight: 700, fontSize: 14 }}>
+                <AlertTriangle size={16} />
+                <span>{lang === 'ar' ? 'تصفير بيانات الداتابيز (للمدير فقط)' : 'Reset Database Data (Admin Only)'}</span>
+              </div>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+                {lang === 'ar'
+                  ? 'يمسح كل الأعطال والمعدات والفنيين والمصانع والأقسام وأنواع المعدات وأيام الإجازات لبدء رفع الداتا الأصلية من الصفر. حسابات المستخدمين وسجل الزيارات والإعدادات بتفضل محفوظة.'
+                  : 'Clears all breakdowns, machines, technicians, reference lists, and days off so you can upload fresh data. User accounts, activity logs, and settings are kept.'}
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  className="input"
+                  style={{ maxWidth: 180 }}
+                  dir="ltr"
+                  placeholder="Type RESET"
+                  value={resetText}
+                  onChange={(e) => setResetText(e.target.value)}
+                />
+                <button
+                  className="btn btn-sm"
+                  style={{
+                    background: resetText.trim().toUpperCase() === 'RESET' ? '#E11D48' : 'var(--border-strong)',
+                    color: '#fff',
+                    cursor: resetText.trim().toUpperCase() === 'RESET' ? 'pointer' : 'not-allowed',
+                  }}
+                  disabled={resetting || resetText.trim().toUpperCase() !== 'RESET'}
+                  onClick={resetDatabase}
+                >
+                  <Trash2 size={14} />
+                  <span>{lang === 'ar' ? 'مسح كل البيانات التشغيلية' : 'Wipe Operational Data'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

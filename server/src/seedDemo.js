@@ -9,6 +9,9 @@ import { getDb } from './db.js';
 import { buildUniqueKey } from './rules.js';
 
 export async function seedDemoIfEmpty(db) {
+  const disabled = await db.get(`SELECT value FROM settings WHERE key = 'demo_seed_disabled'`);
+  if (disabled?.value === 'true') return false;
+
   const row = await db.get('SELECT COUNT(*) AS c FROM breakdowns');
   const existingCount = Number(row?.c ?? 0);
   if (existingCount > 0) return false;

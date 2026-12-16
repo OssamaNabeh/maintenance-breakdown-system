@@ -27,8 +27,41 @@ function excelSerialToIsoDate(val) {
   return null;
 }
 
+async function wipeOperationalData(tx) {
+  await tx.run('DELETE FROM breakdowns');
+  await tx.run('DELETE FROM days_off_monthly');
+  await tx.run('DELETE FROM duplicate_notes');
+  await tx.run('DELETE FROM machines');
+  await tx.run('DELETE FROM technicians');
+  await tx.run('DELETE FROM machine_types');
+  await tx.run('DELETE FROM departments');
+  await tx.run('DELETE FROM plants');
+  await tx.run(
+    `INSERT INTO settings (key, value, updated_at) VALUES ('demo_seed_disabled', 'true', CURRENT_TIMESTAMP)
+     ON CONFLICT(key) DO UPDATE SET value = 'true', updated_at = CURRENT_TIMESTAMP`
+  );
+}
+
 export function createSettingsAndImportRouter(db) {
   const router = Router();
+
+  // Admin-only: wipe all operational data (breakdowns, machines, technicians, references, days off, duplicate notes)
+  // while preserving users, sessions, audit_log, and calculation settings.
+  router.post('/admin/reset-data', requireAdmin, async (req, res, next) => {
+    try {
+      const confirm = String(req.body?.confirm ?? '').trim().toUpperCase();
+      if (confirm !== 'RESET') {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Please send confirm="RESET" to wipe operational data.', 'confirm');
+      }
+      await db.transaction(async (tx) => {
+        await wipeOperationalData(tx);
+      });
+      await logAudit(db, 'system', null, 'reset_data', null, { wiped: true }, auditMeta(req));
+      res.json({ ok: true, message: 'All operational data has been cleared. User accounts and settings were preserved.' });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.get('/settings', async (_req, res, next) => {
     try {
@@ -83,6 +116,7 @@ export function createSettingsAndImportRouter(db) {
         throw new ApiError(422, 'VALIDATION_FAILED', 'Please upload an .xlsx file.', 'file');
       }
       const mode = String(req.body?.mode || req.query?.mode || 'dry_run');
+      const strategy = String(req.body?.strategy || req.query?.strategy || 'skip_duplicates'); // 'skip_duplicates' | 'replace_all' | 'append'
       const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
       const firstSheetName = wb.SheetNames[0];
       const ws = wb.Sheets[firstSheetName];
@@ -213,7 +247,17 @@ export function createSettingsAndImportRouter(db) {
       }
 
       let inserted = 0;
+      let skippedDuplicates = 0;
       await db.transaction(async (tx) => {
+        if (strategy === 'replace_all') {
+          await wipeOperationalData(tx);
+        } else {
+          await tx.run(
+            `INSERT INTO settings (key, value, updated_at) VALUES ('demo_seed_disabled', 'true', CURRENT_TIMESTAMP)
+             ON CONFLICT(key) DO UPDATE SET value = 'true', updated_at = CURRENT_TIMESTAMP`
+          );
+        }
+
         const ensureRef = async (table, name) => {
           await tx.insertIgnore(`INSERT INTO ${table} (name) VALUES (?)`, [name]);
           const r = await tx.get(`SELECT id FROM ${table} WHERE name = ?`, [name]);
@@ -256,6 +300,16 @@ export function createSettingsAndImportRouter(db) {
           techIds.set(t, tr.id);
         }
 
+        const existingFingerprints = new Set();
+        if (strategy === 'skip_duplicates') {
+          const exRows = await tx.all(
+            `SELECT machine_id, breakdown_date, duration_minutes, unique_key FROM breakdowns WHERE status = 'active'`
+          );
+          for (const ex of exRows) {
+            existingFingerprints.add(`${ex.machine_id}|${ex.breakdown_date}|${ex.duration_minutes}|${ex.unique_key}`);
+          }
+        }
+
         for (const rec of parsed) {
           if (!rec.plant || !rec.machine) continue;
           const pId = plantIds.get(rec.plant) || (await ensureRef('plants', rec.plant));
@@ -264,6 +318,15 @@ export function createSettingsAndImportRouter(db) {
           const mId = machineIds.get(rec.machine);
           const techId = techIds.get(rec.tech) || (await ensureRef('technicians', rec.tech));
           const uKey = buildUniqueKey(rec.machine, rec.description);
+
+          if (strategy === 'skip_duplicates') {
+            const fp = `${mId}|${rec.breakdown_date}|${rec.duration_minutes}|${uKey}`;
+            if (existingFingerprints.has(fp)) {
+              skippedDuplicates++;
+              continue;
+            }
+            existingFingerprints.add(fp);
+          }
 
           await tx.run(
             `INSERT INTO breakdowns (
@@ -312,12 +375,22 @@ export function createSettingsAndImportRouter(db) {
         }
       });
 
-      await logAudit(db, 'import', null, 'excel_import', null, { inserted, daysOffCount: daysOffRows.length }, auditMeta(req));
+      await logAudit(
+        db,
+        'import',
+        null,
+        'excel_import',
+        null,
+        { inserted, skippedDuplicates, strategy, daysOffCount: daysOffRows.length },
+        auditMeta(req)
+      );
 
       res.json({
         mode: 'commit',
+        strategy,
         imported: {
           breakdowns: inserted,
+          skipped_duplicates: skippedDuplicates,
           plants: plantsSet.size,
           departments: deptsSet.size,
           machine_types: typesSet.size,

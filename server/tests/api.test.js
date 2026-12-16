@@ -284,7 +284,19 @@ try {
   assert.ok(engActionsRes.json.data.some((a) => a.entity === 'breakdown' && a.action === 'create'));
   assert.ok(engActionsRes.json.data.some((a) => a.entity === 'auth' && a.action === 'logout'));
 
-  console.log('ALL 25 BACKEND AUTH, SESSIONS, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
+  // Admin Reset Data: Engineer blocked (403), Admin needs confirm="RESET", wipes breakdowns but preserves users
+  const engResetAttempt = await req('POST', '/admin/reset-data', { confirm: 'RESET' }, engToken);
+  assert.equal(engResetAttempt.status, 403);
+  const badConfirm = await req('POST', '/admin/reset-data', { confirm: 'NOPE' }, adminLogin.json.token);
+  assert.equal(badConfirm.status, 422);
+  const adminReset = await req('POST', '/admin/reset-data', { confirm: 'RESET' }, adminLogin.json.token);
+  assert.equal(adminReset.status, 200);
+  const afterReset = (await req('GET', '/breakdowns', null, adminLogin.json.token)).json;
+  assert.equal(afterReset.meta.total, 0);
+  const usersAfterReset = (await req('GET', '/auth/users', null, adminLogin.json.token)).json;
+  assert.equal(usersAfterReset.data.length, 2);
+
+  console.log('ALL 28 BACKEND AUTH, SESSIONS, RESET, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
 } finally {
   server.close();
 }
