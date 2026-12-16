@@ -114,8 +114,15 @@ function toIsoUtc(val) {
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
     return `${s.replace(' ', 'T')}Z`;
   }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    return `${s}Z`;
+  }
   const d = new Date(s);
   return Number.isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+function nowUtcSql() {
+  return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
 function summarizeAuditValues(entity, action, newValuesStr, oldValuesStr) {
@@ -183,16 +190,17 @@ export function createAuthRouter(db) {
         throw new ApiError(403, 'ACCOUNT_DISABLED', 'This account has been deactivated.');
       }
 
+      const nowTs = nowUtcSql();
       const sessInfo = await db.insert(
-        `INSERT INTO user_sessions (user_id, username, display_name, role, ip_address, user_agent)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [user.id, user.username, user.display_name, user.role, meta.ip_address, meta.user_agent]
+        `INSERT INTO user_sessions (user_id, username, display_name, role, ip_address, user_agent, started_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [user.id, user.username, user.display_name, user.role, meta.ip_address, meta.user_agent, nowTs, nowTs]
       );
       const sessionId = sessInfo.lastInsertRowid;
 
       await db.run(
-        `UPDATE users SET last_login_at = CURRENT_TIMESTAMP, login_count = COALESCE(login_count, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [user.id]
+        `UPDATE users SET last_login_at = ?, login_count = COALESCE(login_count, 0) + 1, updated_at = ? WHERE id = ?`,
+        [nowTs, nowTs, user.id]
       );
       await logAudit(
         db,
@@ -226,9 +234,9 @@ export function createAuthRouter(db) {
       if (req.user.session_id) {
         await db.run(
           `UPDATE user_sessions
-           SET last_seen_at = CURRENT_TIMESTAMP
+           SET last_seen_at = ?
            WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
-          [req.user.session_id, req.user.id]
+          [nowUtcSql(), req.user.session_id, req.user.id]
         );
       }
       res.json({ ok: true });
@@ -241,11 +249,12 @@ export function createAuthRouter(db) {
   router.post('/logout', requireAuth, async (req, res, next) => {
     try {
       if (req.user.session_id) {
+        const nowTs = nowUtcSql();
         await db.run(
           `UPDATE user_sessions
-           SET ended_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP
+           SET ended_at = ?, last_seen_at = ?
            WHERE id = ? AND user_id = ?`,
-          [req.user.session_id, req.user.id]
+          [nowTs, nowTs, req.user.session_id, req.user.id]
         );
         await logAudit(db, 'auth', req.user.id, 'logout', null, { username: req.user.username }, auditMeta(req));
       }
@@ -300,7 +309,13 @@ export function createAuthRouter(db) {
         await db.all(
           'SELECT id, username, display_name, role, is_active, last_login_at, login_count, created_at FROM users ORDER BY id ASC'
         )
-      ).map((u) => ({ ...u, is_active: Boolean(u.is_active), login_count: Number(u.login_count ?? 0) }));
+      ).map((u) => ({
+        ...u,
+        is_active: Boolean(u.is_active),
+        login_count: Number(u.login_count ?? 0),
+        last_login_at: toIsoUtc(u.last_login_at),
+        created_at: toIsoUtc(u.created_at),
+      }));
       res.json({ data: rows });
     } catch (err) {
       next(err);
@@ -309,12 +324,14 @@ export function createAuthRouter(db) {
 
   router.get('/activity', requireAuth, requireAdmin, async (_req, res, next) => {
     try {
-      const rows = await db.all(
-        `SELECT id, entity, entity_id, action, actor_username, session_id, ip_address, user_agent, changed_at
-         FROM audit_log
-         ORDER BY id DESC
-         LIMIT 50`
-      );
+      const rows = (
+        await db.all(
+          `SELECT id, entity, entity_id, action, actor_username, session_id, ip_address, user_agent, changed_at
+           FROM audit_log
+           ORDER BY id DESC
+           LIMIT 50`
+        )
+      ).map((r) => ({ ...r, changed_at: toIsoUtc(r.changed_at) }));
       res.json({ data: rows });
     } catch (err) {
       next(err);
@@ -363,7 +380,8 @@ export function createAuthRouter(db) {
       ]);
 
       const nowMs = Date.now();
-      const todayPrefix = new Date().toISOString().slice(0, 10);
+      const cairoDate = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+      const todayCairo = cairoDate(new Date(nowMs));
       const uniqueUsers = new Set();
       const uniqueIps = new Set();
       let onlineNow = 0;
@@ -380,7 +398,7 @@ export function createAuthRouter(db) {
         const isOnline = !endedIso && nowMs - lastMs < 2.5 * 60 * 1000;
 
         if (isOnline) onlineNow++;
-        if (startedIso && startedIso.slice(0, 10) === todayPrefix) loginsToday++;
+        if (startedIso && cairoDate(new Date(startMs)) === todayCairo) loginsToday++;
         if (s.username) uniqueUsers.add(s.username);
         if (s.ip_address) uniqueIps.add(s.ip_address);
 

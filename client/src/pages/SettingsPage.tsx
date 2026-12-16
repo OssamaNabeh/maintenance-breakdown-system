@@ -547,7 +547,17 @@ export function SettingsPage() {
                       </td>
                       <td className="num-col num">{formatNumber(u.login_count)}</td>
                       <td className="num field-hint">
-                        {u.last_login_at ? String(u.last_login_at).replace('T', ' ').slice(0, 16) : '–'}
+                        {u.last_login_at
+                          ? new Date(u.last_login_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+                              timeZone: 'Africa/Cairo',
+                              year: 'numeric',
+                              month: 'short',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: true,
+                            })
+                          : '–'}
                       </td>
                       <td>
                         <span className={`chip ${u.is_active ? 'chip-success' : 'chip-neutral'}`}>
@@ -597,7 +607,20 @@ export function SettingsPage() {
                   ) : (
                     activityLog.map((a) => (
                       <tr key={a.id}>
-                        <td className="num field-hint">{String(a.changed_at).replace('T', ' ').slice(0, 19)}</td>
+                        <td className="num field-hint">
+                          {a.changed_at
+                            ? new Date(a.changed_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+                                timeZone: 'Africa/Cairo',
+                                year: 'numeric',
+                                month: 'short',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                                hour12: true,
+                              })
+                            : '–'}
+                        </td>
                         <td className="num" style={{ fontWeight: 600 }}>{a.actor_username || '–'}</td>
                         <td>
                           <span className={`chip ${a.action === 'login' ? 'chip-success' : 'chip-neutral'}`}>

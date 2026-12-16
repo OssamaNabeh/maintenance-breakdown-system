@@ -3,6 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
+// Always parse Postgres TIMESTAMP WITHOUT TIME ZONE (OID 1114) as explicit UTC ISO strings,
+// avoiding server-local timezone drift between Vercel, local machines, and Supabase.
+pg.types.setTypeParser(1114, (val) => (val ? `${String(val).replace(' ', 'T')}Z` : null));
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const defaultDataDir = path.resolve(__dirname, '../data');
 

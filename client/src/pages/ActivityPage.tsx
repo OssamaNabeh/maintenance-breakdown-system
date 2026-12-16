@@ -76,6 +76,7 @@ function formatDatePart(iso: string | null, lang: 'ar' | 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+    timeZone: 'Africa/Cairo',
     year: 'numeric',
     month: 'short',
     day: '2-digit',
@@ -87,6 +88,7 @@ function formatTimePart(iso: string | null, lang: 'ar' | 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '–';
   return d.toLocaleTimeString(lang === 'ar' ? 'ar-EG' : 'en-US', {
+    timeZone: 'Africa/Cairo',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
