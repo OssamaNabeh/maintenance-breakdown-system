@@ -9,11 +9,11 @@ export function SplashScreen() {
 
   useEffect(() => {
     if (!visible) return;
-    const t1 = setTimeout(() => setFading(true), 1400);
+    const t1 = setTimeout(() => setFading(true), 700);
     const t2 = setTimeout(() => {
       sessionStorage.setItem('maint_intro_shown', '1');
       setVisible(false);
-    }, 1850);
+    }, 1000);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);

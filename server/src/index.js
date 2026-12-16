@@ -48,7 +48,19 @@ export async function createApp(customDbPath, options = {}) {
   if (!options.serverless) {
     const clientDist = path.resolve(__dirname, '../../client/dist');
     if (fs.existsSync(clientDist)) {
-      app.use(express.static(clientDist));
+      // Hashed build assets (/assets/*) never change -> cache them for 1 year.
+      // index.html is NOT cached so new deployments are picked up immediately.
+      app.use(
+        express.static(clientDist, {
+          setHeaders(res, filePath) {
+            if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('/{*splat}', (req, res, next) => {
         if (req.path.startsWith('/api')) return next();
         res.sendFile(path.join(clientDist, 'index.html'));

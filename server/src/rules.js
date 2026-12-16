@@ -132,6 +132,54 @@ export async function getAvailableMinutesForUpToDate(db, year, rangeFrom, rangeT
   };
 }
 
+/**
+ * PERFORMANCE: loads the (tiny) days_off_monthly table ONCE and answers all
+ * availability questions from memory. Before this, analysis endpoints fired
+ * 12-40 sequential DB round-trips per request (one per month), which was very
+ * slow against the cloud database.
+ * Results are identical to getAvailableMinutesForMonth / getAvailableMinutesForUpToDate.
+ */
+export async function createDaysOffLookup(db) {
+  const rows = (await db.all('SELECT plant_id, year, month, days_off FROM days_off_monthly')).map((r) => ({
+    plant_id: r.plant_id == null ? null : Number(r.plant_id),
+    year: Number(r.year),
+    month: Number(r.month),
+    days_off: Number(r.days_off),
+  }));
+
+  function forMonth(year, month, hoursPerDay, plantId = null) {
+    const calDays = getCalendarDays(year, month);
+    const pid = plantId == null ? -1 : Number(plantId);
+    const row = rows.find((r) => (r.plant_id ?? -1) === pid && r.year === Number(year) && r.month === Number(month));
+    const daysOff = row ? row.days_off : 0;
+    const workingDays = Math.max(0, calDays - daysOff);
+    return {
+      calendar_days: calDays,
+      days_off: daysOff,
+      working_days: workingDays,
+      available_minutes: Math.round(workingDays * hoursPerDay * 60),
+    };
+  }
+
+  function forUpToDate(year, rangeFrom, rangeTo, hoursPerDay) {
+    const totalCalendarDays = daysBetweenInclusive(rangeFrom, rangeTo);
+    const maxMonth = Number(rangeTo.slice(5, 7));
+    let daysOff = 0;
+    for (const r of rows) {
+      if (r.plant_id === null && r.year === Number(year) && r.month >= 1 && r.month <= maxMonth) daysOff += r.days_off;
+    }
+    const workingDays = Math.max(0, totalCalendarDays - daysOff);
+    return {
+      calendar_days: totalCalendarDays,
+      days_off: daysOff,
+      working_days: workingDays,
+      available_minutes: Math.round(workingDays * hoursPerDay * 60),
+    };
+  }
+
+  return { forMonth, forUpToDate };
+}
+
 export const ARABIC_MONTHS = [
   'يناير',
   'فبراير',

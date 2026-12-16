@@ -192,21 +192,21 @@ export function createBreakdownsRouter(db) {
       };
       const orderBy = sortMap[sort] || sortMap.date_desc;
 
-      const summary = await db.get(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN ${majorCond} THEN 1 ELSE 0 END) AS major_count,
-                SUM(CASE WHEN b.production_effect = 1 THEN 1 ELSE 0 END) AS production_count
-         FROM breakdowns b
-         ${where}`,
-        params
-      );
-
       const pageNum = Math.max(1, Number(page) || 1);
       const limitNum = Math.min(100, Math.max(1, Number(limit) || 25));
       const offset = (pageNum - 1) * limitNum;
 
-      const rows = (
-        await db.all(
+      // Summary + page rows are independent -> run them in parallel
+      const [summary, rawRows] = await Promise.all([
+        db.get(
+          `SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN ${majorCond} THEN 1 ELSE 0 END) AS major_count,
+                  SUM(CASE WHEN b.production_effect = 1 THEN 1 ELSE 0 END) AS production_count
+           FROM breakdowns b
+           ${where}`,
+          params
+        ),
+        db.all(
           `SELECT b.*,
                   p.name AS plant_name,
                   d.name AS department_name,
@@ -225,8 +225,9 @@ export function createBreakdownsRouter(db) {
            ORDER BY ${orderBy}
            LIMIT ? OFFSET ?`,
           [...params, limitNum, offset]
-        )
-      ).map((r) => formatBreakdownRow(r, settings));
+        ),
+      ]);
+      const rows = rawRows.map((r) => formatBreakdownRow(r, settings));
 
       res.json({
         data: rows,

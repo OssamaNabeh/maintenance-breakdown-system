@@ -3,8 +3,7 @@ import { buildBarChartXml, buildComboBarLineChartXml, injectChartsIntoXlsx } fro
 import {
   ARABIC_MONTHS,
   classifyBreakdown,
-  getAvailableMinutesForMonth,
-  getAvailableMinutesForUpToDate,
+  createDaysOffLookup,
   getTodayDateString,
   getUpToDateRange,
 } from './rules.js';
@@ -281,14 +280,19 @@ export async function buildFullExcelWorkbook(db, settings, { yearParam, monthPar
   const threshold = settings.classification_threshold_minutes;
   const op = settings.classification_boundary_rule === 'major' ? '>=' : '>';
 
-  const [plants, departments, machineTypes, machines, technicians, dupNotesRows] = await Promise.all([
+  const [plants, departments, machineTypes, machines, technicians, dupNotesRows, daysOffLookup] = await Promise.all([
     db.all('SELECT id, name FROM plants ORDER BY id ASC'),
     db.all('SELECT id, name FROM departments ORDER BY id ASC'),
     db.all('SELECT id, name FROM machine_types ORDER BY id ASC'),
     db.all('SELECT id, name FROM machines ORDER BY id ASC'),
     db.all('SELECT id, name FROM technicians ORDER BY id ASC'),
     db.all('SELECT unique_key, root_cause_action_plan FROM duplicate_notes'),
+    createDaysOffLookup(db),
   ]);
+
+  // PERFORMANCE: availability is answered from the preloaded days-off table (no per-month DB queries)
+  const getAvailableMinutesForMonth = async (_db, y, m, h) => daysOffLookup.forMonth(y, m, h);
+  const getAvailableMinutesForUpToDate = async (_db, y, from, to, h) => daysOffLookup.forUpToDate(y, from, to, h);
 
   const entitiesMap = { plants, departments, machineTypes, machines, technicians };
   const notesMap = Object.fromEntries(dupNotesRows.map((n) => [n.unique_key, n.root_cause_action_plan || '']));

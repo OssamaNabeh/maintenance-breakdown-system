@@ -103,6 +103,10 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   const [trendData, setTrendData] = useState<TrendResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  // PERFORMANCE: when no year is in the URL we wait for /analysis/years first, so the
+  // page loads ONCE with the right default year (instead of loading the current year,
+  // then immediately re-loading the latest year that has data).
+  const [yearsReady, setYearsReady] = useState<boolean>(() => Boolean(searchParams.get('year')));
 
   useEffect(() => {
     api
@@ -116,10 +120,12 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setYearsReady(true));
   }, []);
 
   useEffect(() => {
+    if (!yearsReady) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -150,7 +156,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
     return () => {
       cancelled = true;
     };
-  }, [initialMode, year, month, groupBy]);
+  }, [initialMode, year, month, groupBy, yearsReady]);
 
   const switchMode = (m: 'up-to-date' | 'monthly') => {
     navigate(`/analysis/${m}?year=${year}${m === 'monthly' ? `&month=${month}` : ''}&group=${groupBy}`);

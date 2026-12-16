@@ -83,9 +83,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const res = await api.get<{ user: AuthUser }>('/auth/me');
+        // PERFORMANCE: verify the session and load settings at the same time
+        const [res] = await Promise.all([api.get<{ user: AuthUser }>('/auth/me'), refreshSettings()]);
         setUser(res.user);
-        await refreshSettings();
       } catch {
         setAuthToken(null);
         setUser(null);

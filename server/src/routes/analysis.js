@@ -4,8 +4,7 @@ import { buildFullExcelWorkbook } from '../exportWorkbook.js';
 import {
   ARABIC_MONTHS,
   classifyBreakdown,
-  getAvailableMinutesForMonth,
-  getAvailableMinutesForUpToDate,
+  createDaysOffLookup,
   getCalendarDays,
   getSettings,
   getTodayDateString,
@@ -176,7 +175,8 @@ export function createAnalysisRouter(db) {
       const yearParam = String(req.query.year || '');
       const isAllTime = yearParam.toLowerCase() === 'all';
       const groupBy = String(req.query.group_by || 'plant');
-      const settings = await getSettings(db);
+      // Run independent lookups in parallel (one network round-trip instead of two)
+      const [settings, daysOff] = await Promise.all([getSettings(db), createDaysOffLookup(db)]);
       const today = req.query.as_of ? String(req.query.as_of) : getTodayDateString();
 
       let range;
@@ -199,7 +199,7 @@ export function createAnalysisRouter(db) {
         let totalDaysOff = 0;
         for (let y = minYear; y <= maxYear; y++) {
           const r = getUpToDateRange(y, today);
-          const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+          const a = daysOff.forUpToDate(y, r.from, r.to, settings.hours_per_day);
           totalCalDays += a.calendar_days;
           totalDaysOff += a.days_off;
         }
@@ -215,7 +215,7 @@ export function createAnalysisRouter(db) {
       } else {
         const year = Number(yearParam) || new Date().getFullYear();
         range = getUpToDateRange(year, today);
-        avail = await getAvailableMinutesForUpToDate(db, year, range.from, range.to, settings.hours_per_day);
+        avail = daysOff.forUpToDate(year, range.from, range.to, settings.hours_per_day);
         records = await db.all(
           `SELECT * FROM breakdowns
            WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
@@ -248,14 +248,14 @@ export function createAnalysisRouter(db) {
       const year = Number(req.query.year) || now.getFullYear();
       const month = Math.min(12, Math.max(1, Number(req.query.month) || now.getMonth() + 1));
       const groupBy = String(req.query.group_by || 'plant');
-      const settings = await getSettings(db);
+      const [settings, daysOff] = await Promise.all([getSettings(db), createDaysOffLookup(db)]);
 
       const mm = String(month).padStart(2, '0');
       const calDays = getCalendarDays(year, month);
       const from = `${year}-${mm}-01`;
       const to = `${year}-${mm}-${String(calDays).padStart(2, '0')}`;
 
-      const avail = await getAvailableMinutesForMonth(db, year, month, settings.hours_per_day);
+      const avail = daysOff.forMonth(year, month, settings.hours_per_day);
       const records = await db.all(
         `SELECT * FROM breakdowns
          WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
@@ -317,31 +317,42 @@ export function createAnalysisRouter(db) {
       const notesRows = await db.all(`SELECT unique_key, root_cause_action_plan FROM duplicate_notes`);
       const notesMap = Object.fromEntries(notesRows.map((n) => [n.unique_key, n.root_cause_action_plan]));
 
-      const groups = [];
-      for (const dk of dupKeys) {
-        const recParams = [dk.unique_key];
-        let recWhere = `WHERE b.status = 'active' AND b.unique_key = ?`;
+      // PERFORMANCE: fetch the history of ALL repeated keys in ONE query
+      // (previously one query per repeated key = N+1 round-trips).
+      const recordsByKey = new Map();
+      if (dupKeys.length > 0) {
+        const keyList = dupKeys.map((dk) => dk.unique_key);
+        const recParams = [...keyList];
+        let recWhere = `WHERE b.status = 'active' AND b.unique_key IN (${keyList.map(() => '?').join(',')})`;
         if (year) {
           recWhere += ` AND substr(b.breakdown_date, 1, 4) = ?`;
           recParams.push(String(year));
         }
-        const records = (
-          await db.all(
-            `SELECT b.id, b.breakdown_date, b.duration_minutes, b.description, b.solution,
-                    b.machine_name, mt.name AS machine_type_name, t.name AS technician_name, p.name AS plant_name
-             FROM breakdowns b
-             JOIN machine_types mt ON mt.id = b.machine_type_id
-             JOIN technicians t ON t.id = b.technician_id
-             JOIN plants p ON p.id = b.plant_id
-             ${recWhere}
-             ORDER BY b.breakdown_date DESC, b.id DESC`,
-            recParams
-          )
-        ).map((r) => ({
-          ...r,
-          duration_minutes: Number(r.duration_minutes),
-          classification: classifyBreakdown(Number(r.duration_minutes), settings),
-        }));
+        const allRecs = await db.all(
+          `SELECT b.id, b.unique_key, b.breakdown_date, b.duration_minutes, b.description, b.solution,
+                  b.machine_name, mt.name AS machine_type_name, t.name AS technician_name, p.name AS plant_name
+           FROM breakdowns b
+           JOIN machine_types mt ON mt.id = b.machine_type_id
+           JOIN technicians t ON t.id = b.technician_id
+           JOIN plants p ON p.id = b.plant_id
+           ${recWhere}
+           ORDER BY b.breakdown_date DESC, b.id DESC`,
+          recParams
+        );
+        for (const r of allRecs) {
+          const { unique_key: k, ...rest } = r;
+          if (!recordsByKey.has(k)) recordsByKey.set(k, []);
+          recordsByKey.get(k).push({
+            ...rest,
+            duration_minutes: Number(r.duration_minutes),
+            classification: classifyBreakdown(Number(r.duration_minutes), settings),
+          });
+        }
+      }
+
+      const groups = [];
+      for (const dk of dupKeys) {
+        const records = recordsByKey.get(dk.unique_key) || [];
 
         const totalDuration = records.reduce((s, r) => s + r.duration_minutes, 0);
         groups.push({
@@ -394,7 +405,7 @@ export function createAnalysisRouter(db) {
       const year = Number(req.query.year) || new Date().getFullYear();
       const entityType = String(req.query.entity_type || 'overall');
       const entityId = req.query.entity_id ? Number(req.query.entity_id) : null;
-      const settings = await getSettings(db);
+      const [settings, daysOff] = await Promise.all([getSettings(db), createDaysOffLookup(db)]);
 
       const filterConditions = [`status = 'active'`];
       const filterParams = [];
@@ -405,7 +416,7 @@ export function createAnalysisRouter(db) {
 
       const baseWhere = filterConditions.join(' AND ');
       const range = getUpToDateRange(year);
-      const utdAvail = await getAvailableMinutesForUpToDate(db, year, range.from, range.to, settings.hours_per_day);
+      const utdAvail = daysOff.forUpToDate(year, range.from, range.to, settings.hours_per_day);
       const allYearRecords = await db.all(
         `SELECT * FROM breakdowns WHERE ${baseWhere} AND breakdown_date >= ? AND breakdown_date <= ?`,
         [...filterParams, `${year}-01-01`, `${year}-12-31`]
@@ -417,7 +428,7 @@ export function createAnalysisRouter(db) {
       for (let m = 1; m <= 12; m++) {
         const mm = String(m).padStart(2, '0');
         const prefix = `${year}-${mm}`;
-        const avail = await getAvailableMinutesForMonth(db, year, m, settings.hours_per_day);
+        const avail = daysOff.forMonth(year, m, settings.hours_per_day);
         const recs = allYearRecords.filter((r) => String(r.breakdown_date).startsWith(prefix));
         const met = computeMetrics(entityId, ARABIC_MONTHS[m - 1], recs, avail.available_minutes, null, settings);
         months.push({
@@ -452,21 +463,30 @@ export function createAnalysisRouter(db) {
   router.get('/compare', async (req, res, next) => {
     try {
       const mode = String(req.query.mode || 'years'); // 'years' | 'technician' | 'machine'
-      const settings = await getSettings(db);
+      const [settings, daysOff] = await Promise.all([getSettings(db), createDaysOffLookup(db)]);
       const today = getTodayDateString();
+
+      // Cached once per request (was re-queried for every timeline year)
+      let boundsPromise = null;
+      const getBounds = () => {
+        if (!boundsPromise) {
+          boundsPromise = db.get(
+            `SELECT MIN(breakdown_date) AS min_d, MAX(breakdown_date) AS max_d FROM breakdowns WHERE status = 'active'`
+          );
+        }
+        return boundsPromise;
+      };
 
       async function getAvailabilityForPeriod(yearParam, monthParam) {
         if (String(yearParam).toLowerCase() === 'all') {
-          const bounds = await db.get(
-            `SELECT MIN(breakdown_date) AS min_d, MAX(breakdown_date) AS max_d FROM breakdowns WHERE status = 'active'`
-          );
+          const bounds = await getBounds();
           const minYear = bounds?.min_d ? Number(String(bounds.min_d).slice(0, 4)) : new Date().getFullYear();
           const maxYear = bounds?.max_d ? Number(String(bounds.max_d).slice(0, 4)) : new Date().getFullYear();
           let totalCal = 0;
           let totalOff = 0;
           for (let y = minYear; y <= maxYear; y++) {
             const r = getUpToDateRange(y, today);
-            const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+            const a = daysOff.forUpToDate(y, r.from, r.to, settings.hours_per_day);
             totalCal += a.calendar_days;
             totalOff += a.days_off;
           }
@@ -483,7 +503,7 @@ export function createAnalysisRouter(db) {
         if (m && m >= 1 && m <= 12) {
           const mm = String(m).padStart(2, '0');
           const cal = getCalendarDays(y, m);
-          const a = await getAvailableMinutesForMonth(db, y, m, settings.hours_per_day);
+          const a = daysOff.forMonth(y, m, settings.hours_per_day);
           return {
             from: `${y}-${mm}-01`,
             to: `${y}-${mm}-${String(cal).padStart(2, '0')}`,
@@ -492,7 +512,7 @@ export function createAnalysisRouter(db) {
           };
         }
         const r = getUpToDateRange(y, today);
-        const a = await getAvailableMinutesForUpToDate(db, y, r.from, r.to, settings.hours_per_day);
+        const a = daysOff.forUpToDate(y, r.from, r.to, settings.hours_per_day);
         return { from: r.from, to: r.to, available_minutes: a.available_minutes, working_days: a.working_days };
       }
 
@@ -509,40 +529,46 @@ export function createAnalysisRouter(db) {
             : '';
         const extraParams = extraWhere ? [entityId] : [];
 
-        const periodA = await getAvailabilityForPeriod(yearA, month);
-        const periodB = await getAvailabilityForPeriod(yearB, month);
+        const [periodA, periodB] = await Promise.all([
+          getAvailabilityForPeriod(yearA, month),
+          getAvailabilityForPeriod(yearB, month),
+        ]);
 
-        const recsA = await db.all(
-          `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
-          [periodA.from, periodA.to, ...extraParams]
-        );
-        const recsB = await db.all(
-          `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
-          [periodB.from, periodB.to, ...extraParams]
-        );
+        const [recsA, recsB] = await Promise.all([
+          db.all(
+            `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+            [periodA.from, periodA.to, ...extraParams]
+          ),
+          db.all(
+            `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+            [periodB.from, periodB.to, ...extraParams]
+          ),
+        ]);
 
         const metricsA = computeMetrics(yearA, String(yearA), recsA, periodA.available_minutes, null, settings);
         const metricsB = computeMetrics(yearB, String(yearB), recsB, periodB.available_minutes, null, settings);
 
         // Monthly side-by-side series for the two years
-        const allRecsA = month
-          ? await db.all(
-              `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
-              [`${yearA}-01-01`, `${yearA}-12-31`, ...extraParams]
-            )
-          : recsA;
-        const allRecsB = month
-          ? await db.all(
-              `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
-              [`${yearB}-01-01`, `${yearB}-12-31`, ...extraParams]
-            )
-          : recsB;
+        const [allRecsA, allRecsB] = await Promise.all([
+          month
+            ? db.all(
+                `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+                [`${yearA}-01-01`, `${yearA}-12-31`, ...extraParams]
+              )
+            : recsA,
+          month
+            ? db.all(
+                `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?${extraWhere}`,
+                [`${yearB}-01-01`, `${yearB}-12-31`, ...extraParams]
+              )
+            : recsB,
+        ]);
 
         const monthlySeries = [];
         for (let m = 1; m <= 12; m++) {
           const mm = String(m).padStart(2, '0');
-          const avA = await getAvailableMinutesForMonth(db, yearA, m, settings.hours_per_day);
-          const avB = await getAvailableMinutesForMonth(db, yearB, m, settings.hours_per_day);
+          const avA = daysOff.forMonth(yearA, m, settings.hours_per_day);
+          const avB = daysOff.forMonth(yearB, m, settings.hours_per_day);
           const mRecA = allRecsA.filter((r) => String(r.breakdown_date).startsWith(`${yearA}-${mm}`));
           const mRecB = allRecsB.filter((r) => String(r.breakdown_date).startsWith(`${yearB}-${mm}`));
           const mA = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecA, avA.available_minutes, null, settings);
@@ -596,27 +622,33 @@ export function createAnalysisRouter(db) {
         .filter((n) => Number.isInteger(n) && n > 0);
 
       let entities;
-      if (rawIds.length > 0) {
-        const placeholders = rawIds.map(() => '?').join(',');
-        entities = await db.all(`SELECT id, name, is_active FROM ${cfg.table} WHERE id IN (${placeholders})`, rawIds);
-      } else {
-        // Default: top 5 entities by breakdown count in the selected period
-        entities = await db.all(
-          `SELECT e.id, e.name, e.is_active, COUNT(b.id) AS cnt
-           FROM ${cfg.table} e
-           JOIN breakdowns b ON b.${cfg.fk} = e.id AND b.status = 'active'
-                AND b.breakdown_date >= ? AND b.breakdown_date <= ?
-           GROUP BY e.id, e.name, e.is_active
-           ORDER BY cnt DESC
-           LIMIT 5`,
-          [period.from, period.to]
-        );
-      }
-
-      const allPeriodRecs = await db.all(
+      let allPeriodRecs;
+      const periodRecsPromise = db.all(
         `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
         [period.from, period.to]
       );
+      if (rawIds.length > 0) {
+        const placeholders = rawIds.map(() => '?').join(',');
+        [entities, allPeriodRecs] = await Promise.all([
+          db.all(`SELECT id, name, is_active FROM ${cfg.table} WHERE id IN (${placeholders})`, rawIds),
+          periodRecsPromise,
+        ]);
+      } else {
+        // Default: top 5 entities by breakdown count in the selected period
+        [entities, allPeriodRecs] = await Promise.all([
+          db.all(
+            `SELECT e.id, e.name, e.is_active, COUNT(b.id) AS cnt
+             FROM ${cfg.table} e
+             JOIN breakdowns b ON b.${cfg.fk} = e.id AND b.status = 'active'
+                  AND b.breakdown_date >= ? AND b.breakdown_date <= ?
+             GROUP BY e.id, e.name, e.is_active
+             ORDER BY cnt DESC
+             LIMIT 5`,
+            [period.from, period.to]
+          ),
+          periodRecsPromise,
+        ]);
+      }
 
       let blockMinorTotal = 0;
       for (const r of allPeriodRecs) {
@@ -664,7 +696,7 @@ export function createAnalysisRouter(db) {
           const y = Number(yearParam);
           for (let m = 1; m <= 12; m++) {
             const mm = String(m).padStart(2, '0');
-            const mAv = await getAvailableMinutesForMonth(db, y, m, settings.hours_per_day);
+            const mAv = daysOff.forMonth(y, m, settings.hours_per_day);
             const mRecs = eRecs.filter((r) => String(r.breakdown_date).startsWith(`${y}-${mm}`));
             const mmMet = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecs, mAv.available_minutes, null, settings);
             timeline.push({

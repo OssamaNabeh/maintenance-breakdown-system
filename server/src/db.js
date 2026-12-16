@@ -304,14 +304,21 @@ export async function initSchema(db) {
       );
     `);
 
-    // Safe idempotent column migrations for existing Postgres databases
+    // Safe idempotent column migrations + default settings, sent in ONE round-trip
+    // (fewer network calls = faster cold start on Vercel)
     await db.exec(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_username TEXT;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ip_address TEXT;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS user_agent TEXT;
+      INSERT INTO settings (key, value) VALUES
+        ('classification_threshold_minutes', '300'),
+        ('classification_boundary_rule', 'minor'),
+        ('hours_per_day', '24')
+      ON CONFLICT DO NOTHING;
     `);
+    return;
   } else {
     await db.exec(`
       CREATE TABLE IF NOT EXISTS plants (

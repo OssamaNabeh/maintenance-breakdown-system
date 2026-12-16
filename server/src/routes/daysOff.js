@@ -3,6 +3,7 @@ import { logAudit } from '../db.js';
 import {
   ApiError,
   ARABIC_MONTHS,
+  createDaysOffLookup,
   getAvailableMinutesForMonth,
   getCalendarDays,
   getSettings,
@@ -15,7 +16,7 @@ export function createDaysOffRouter(db) {
     try {
       const year = Number(req.query.year) || new Date().getFullYear();
       const plantId = req.query.plant_id ? Number(req.query.plant_id) : null;
-      const settings = await getSettings(db);
+      const [settings, daysOff] = await Promise.all([getSettings(db), createDaysOffLookup(db)]);
 
       const months = [];
       let totalDaysOff = 0;
@@ -23,7 +24,7 @@ export function createDaysOffRouter(db) {
       let totalAvailableMinutes = 0;
 
       for (let m = 1; m <= 12; m++) {
-        const info = await getAvailableMinutesForMonth(db, year, m, settings.hours_per_day, plantId);
+        const info = daysOff.forMonth(year, m, settings.hours_per_day, plantId);
         totalDaysOff += info.days_off;
         totalWorkingDays += info.working_days;
         totalAvailableMinutes += info.available_minutes;
