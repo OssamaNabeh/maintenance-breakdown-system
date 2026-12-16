@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAdmin } from '../auth.js';
+import { auditMeta, logAudit } from '../db.js';
 import { buildFullExcelWorkbook } from '../exportWorkbook.js';
 import {
   ARABIC_MONTHS,
@@ -394,6 +395,7 @@ export function createAnalysisRouter(db) {
          ON CONFLICT(unique_key) DO UPDATE SET root_cause_action_plan = excluded.root_cause_action_plan, updated_at = CURRENT_TIMESTAMP`,
         [uniqueKey, note]
       );
+      await logAudit(db, 'duplicate_note', null, 'update', null, { unique_key: uniqueKey }, auditMeta(req));
       res.json({ ok: true, unique_key: uniqueKey, root_cause_action_plan: note });
     } catch (err) {
       next(err);
@@ -740,6 +742,15 @@ export function createAnalysisRouter(db) {
         monthParam: req.query.month,
       });
 
+      await logAudit(
+        db,
+        'export',
+        null,
+        'excel_export',
+        null,
+        { filename, year: req.query.year || 'default', month: req.query.month || null },
+        auditMeta(req)
+      );
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(buf);

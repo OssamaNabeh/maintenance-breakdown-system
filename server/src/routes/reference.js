@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import { ApiError } from '../rules.js';
 
 function createListRouter(db, tableName, machineFkColumn) {
@@ -44,7 +44,7 @@ function createListRouter(db, tableName, machineFkColumn) {
 
       const info = await db.insert(`INSERT INTO ${tableName} (name) VALUES (?)`, [name]);
       const created = await db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [info.lastInsertRowid]);
-      await logAudit(db, tableName, created.id, 'create', null, created);
+      await logAudit(db, tableName, created.id, 'create', null, created, auditMeta(req));
       res.status(201).json({ data: { ...created, is_active: Boolean(created.is_active) } });
     } catch (err) {
       next(err);
@@ -65,7 +65,7 @@ function createListRouter(db, tableName, machineFkColumn) {
 
       await db.run(`UPDATE ${tableName} SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [name, id]);
       const updated = await db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [id]);
-      await logAudit(db, tableName, id, 'update', existing, updated);
+      await logAudit(db, tableName, id, 'update', existing, updated, auditMeta(req));
       res.json({ data: { ...updated, is_active: Boolean(updated.is_active) } });
     } catch (err) {
       next(err);
@@ -80,7 +80,7 @@ function createListRouter(db, tableName, machineFkColumn) {
 
       await db.run(`UPDATE ${tableName} SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
       const updated = await db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [id]);
-      await logAudit(db, tableName, id, 'deactivate', existing, updated);
+      await logAudit(db, tableName, id, 'deactivate', existing, updated, auditMeta(req));
       res.json({ data: { ...updated, is_active: false } });
     } catch (err) {
       next(err);
@@ -95,7 +95,7 @@ function createListRouter(db, tableName, machineFkColumn) {
 
       await db.run(`UPDATE ${tableName} SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
       const updated = await db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [id]);
-      await logAudit(db, tableName, id, 'reactivate', existing, updated);
+      await logAudit(db, tableName, id, 'reactivate', existing, updated, auditMeta(req));
       res.json({ data: { ...updated, is_active: true } });
     } catch (err) {
       next(err);

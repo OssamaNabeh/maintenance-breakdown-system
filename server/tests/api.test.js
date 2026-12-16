@@ -59,6 +59,16 @@ try {
   assert.equal(adminActivity.status, 200);
   assert.ok(adminActivity.json.data.length >= 2);
 
+  // Engineer must be blocked from Admin Session Monitor endpoints (403)
+  const engSessionsAttempt = await req('GET', '/auth/sessions', null, engToken);
+  assert.equal(engSessionsAttempt.status, 403);
+  assert.equal(engSessionsAttempt.json.error.code, 'FORBIDDEN');
+
+  // Heartbeat works for logged-in user
+  const hb = await req('POST', '/auth/heartbeat', {}, engToken);
+  assert.equal(hb.status, 200);
+  assert.equal(hb.json.ok, true);
+
   // Seed minimal synthetic references
   const p = (await req('POST', '/plants', { name: 'Plant A' })).json.data;
   const d = (await req('POST', '/departments', { name: 'Dept 1' })).json.data;
@@ -257,7 +267,24 @@ try {
   assert.ok(zip.file('xl/drawings/drawing1.xml'), 'drawing1.xml missing');
   assert.ok(zip.file('xl/worksheets/_rels/sheet5.xml.rels'), 'sheet5 rels missing');
 
-  console.log('ALL 21 BACKEND AUTH, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
+  // Admin Session Monitor: verify sessions list, duration, actions count, optional drill-down & logout
+  const engLogout = await req('POST', '/auth/logout', {}, engToken);
+  assert.equal(engLogout.status, 200);
+
+  const sessionsRes = await req('GET', '/auth/sessions', null, adminLogin.json.token);
+  assert.equal(sessionsRes.status, 200);
+  assert.ok(sessionsRes.json.data.length >= 2, 'Expected at least 2 sessions');
+  const engSess = sessionsRes.json.data.find((s) => s.username === 'engineer');
+  assert.ok(engSess, 'Engineer session missing');
+  assert.ok(engSess.ended_at, 'Engineer session should have ended_at after logout');
+  assert.ok(engSess.actions_count >= 5, 'Engineer session should track actions performed');
+
+  const engActionsRes = await req('GET', `/auth/sessions/${engSess.id}/actions`, null, adminLogin.json.token);
+  assert.equal(engActionsRes.status, 200);
+  assert.ok(engActionsRes.json.data.some((a) => a.entity === 'breakdown' && a.action === 'create'));
+  assert.ok(engActionsRes.json.data.some((a) => a.entity === 'auth' && a.action === 'logout'));
+
+  console.log('ALL 25 BACKEND AUTH, SESSIONS, ANALYSIS, COMPARE, LIVE-FORMULA & NATIVE-CHART EXCEL TESTS PASSED!');
 } finally {
   server.close();
 }

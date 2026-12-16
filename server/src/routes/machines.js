@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import { ApiError } from '../rules.js';
 
 export function createMachinesRouter(db) {
@@ -82,7 +82,7 @@ export function createMachinesRouter(db) {
       );
 
       const created = await getMachineById(db, info.lastInsertRowid);
-      await logAudit(db, 'machine', created.id, 'create', null, created);
+      await logAudit(db, 'machine', created.id, 'create', null, created, auditMeta(req));
       res.status(201).json({ data: created });
     } catch (err) {
       next(err);
@@ -134,7 +134,7 @@ export function createMachinesRouter(db) {
       );
 
       const updated = await getMachineById(db, id);
-      await logAudit(db, 'machine', id, 'update', existing, updated);
+      await logAudit(db, 'machine', id, 'update', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -152,7 +152,7 @@ export function createMachinesRouter(db) {
         [id]
       );
       const updated = await getMachineById(db, id);
-      await logAudit(db, 'machine', id, 'deactivate', existing, updated);
+      await logAudit(db, 'machine', id, 'deactivate', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -170,7 +170,7 @@ export function createMachinesRouter(db) {
         [id]
       );
       const updated = await getMachineById(db, id);
-      await logAudit(db, 'machine', id, 'reactivate', existing, updated);
+      await logAudit(db, 'machine', id, 'reactivate', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);

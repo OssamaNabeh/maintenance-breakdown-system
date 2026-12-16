@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { logAudit } from './db.js';
+import { auditMeta, logAudit } from './db.js';
 import { ApiError } from './rules.js';
 
 const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -24,7 +24,7 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-export function signToken(user) {
+export function signToken(user, sessionId = null) {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const payload = Buffer.from(
@@ -33,6 +33,7 @@ export function signToken(user) {
       username: user.username,
       display_name: user.display_name,
       role: user.role,
+      sid: sessionId,
       iat: now,
       exp: now + TOKEN_TTL_SECONDS,
     })
@@ -92,6 +93,7 @@ export function requireAuth(req, _res, next) {
     username: decoded.username,
     display_name: decoded.display_name,
     role: decoded.role,
+    session_id: decoded.sid ?? null,
   };
   next();
 }
@@ -105,15 +107,59 @@ export function requireAdmin(req, _res, next) {
   next();
 }
 
-function extractMeta(req, usernameOverride) {
-  const fwd = req.headers['x-forwarded-for'];
-  const ip = typeof fwd === 'string' ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || null;
-  const ua = String(req.headers['user-agent'] || '').slice(0, 180) || null;
-  return {
-    actor_username: usernameOverride || req.user?.username || null,
-    ip_address: ip,
-    user_agent: ua,
-  };
+function toIsoUtc(val) {
+  if (!val) return null;
+  if (val instanceof Date) return val.toISOString();
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
+    return `${s.replace(' ', 'T')}Z`;
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+function summarizeAuditValues(entity, action, newValuesStr, oldValuesStr) {
+  try {
+    const nv = newValuesStr ? JSON.parse(newValuesStr) : null;
+    const ov = oldValuesStr ? JSON.parse(oldValuesStr) : null;
+    if (entity === 'breakdown' && nv) {
+      return {
+        machine_name: nv.machine_name || ov?.machine_name || null,
+        breakdown_date: nv.breakdown_date || ov?.breakdown_date || null,
+        duration_minutes: nv.duration_minutes ?? null,
+        description: nv.description ? String(nv.description).slice(0, 90) : null,
+        removed_reason: nv.removed_reason || null,
+      };
+    }
+    if ((entity === 'machine' || entity === 'technician' || entity === 'plants' || entity === 'departments' || entity === 'machine_types') && (nv || ov)) {
+      return { name: nv?.name || ov?.name || null };
+    }
+    if (entity === 'days_off' && nv) {
+      return { year: nv.year, month: nv.month, days_off: nv.days_off };
+    }
+    if (entity === 'import' && nv) {
+      return { inserted: nv.inserted, daysOffCount: nv.daysOffCount };
+    }
+    if (entity === 'export' && nv) {
+      return { filename: nv.filename, year: nv.year, month: nv.month };
+    }
+    if (entity === 'duplicate_note' && nv) {
+      return { unique_key: nv.unique_key ? String(nv.unique_key).slice(0, 90) : null };
+    }
+    if (entity === 'user' && nv) {
+      return { username: nv.username || null, role: nv.role || null };
+    }
+    if (entity === 'settings' && nv) {
+      return {
+        threshold: nv.classification_threshold_minutes,
+        boundary: nv.classification_boundary_rule,
+        hours_per_day: nv.hours_per_day,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function createAuthRouter(db) {
@@ -127,23 +173,41 @@ export function createAuthRouter(db) {
         throw new ApiError(422, 'VALIDATION_FAILED', 'Username and password are required.');
       }
 
+      const meta = auditMeta(req, { actor_username: username });
       const user = await db.get('SELECT * FROM users WHERE LOWER(username) = ?', [username]);
       if (!user || !verifyPassword(password, user.password_hash)) {
+        await logAudit(db, 'auth', user?.id ?? null, 'login_failed', null, { username }, meta);
         throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid username or password.');
       }
       if (!user.is_active) {
         throw new ApiError(403, 'ACCOUNT_DISABLED', 'This account has been deactivated.');
       }
 
+      const sessInfo = await db.insert(
+        `INSERT INTO user_sessions (user_id, username, display_name, role, ip_address, user_agent)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [user.id, user.username, user.display_name, user.role, meta.ip_address, meta.user_agent]
+      );
+      const sessionId = sessInfo.lastInsertRowid;
+
       await db.run(
         `UPDATE users SET last_login_at = CURRENT_TIMESTAMP, login_count = COALESCE(login_count, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [user.id]
       );
-      await logAudit(db, 'auth', user.id, 'login', null, { username: user.username, role: user.role }, extractMeta(req, user.username));
+      await logAudit(
+        db,
+        'auth',
+        user.id,
+        'login',
+        null,
+        { username: user.username, role: user.role },
+        auditMeta(req, { actor_username: user.username, session_id: sessionId })
+      );
 
-      const token = signToken(user);
+      const token = signToken(user, sessionId);
       res.json({
         token,
+        session_id: sessionId,
         user: {
           id: user.id,
           username: user.username,
@@ -151,6 +215,41 @@ export function createAuthRouter(db) {
           role: user.role,
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Lightweight session heartbeat: keeps track of how long a user stays active
+  router.post('/heartbeat', requireAuth, async (req, res, next) => {
+    try {
+      if (req.user.session_id) {
+        await db.run(
+          `UPDATE user_sessions
+           SET last_seen_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+          [req.user.session_id, req.user.id]
+        );
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Explicit logout closes the active session so exact duration is recorded
+  router.post('/logout', requireAuth, async (req, res, next) => {
+    try {
+      if (req.user.session_id) {
+        await db.run(
+          `UPDATE user_sessions
+           SET ended_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND user_id = ?`,
+          [req.user.session_id, req.user.id]
+        );
+        await logAudit(db, 'auth', req.user.id, 'logout', null, { username: req.user.username }, auditMeta(req));
+      }
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }
@@ -187,7 +286,7 @@ export function createAuthRouter(db) {
         hashPassword(newPassword),
         user.id,
       ]);
-      await logAudit(db, 'user', user.id, 'change_password');
+      await logAudit(db, 'user', user.id, 'change_password', null, null, auditMeta(req));
       res.json({ ok: true });
     } catch (err) {
       next(err);
@@ -211,12 +310,142 @@ export function createAuthRouter(db) {
   router.get('/activity', requireAuth, requireAdmin, async (_req, res, next) => {
     try {
       const rows = await db.all(
-        `SELECT id, entity, entity_id, action, actor_username, ip_address, user_agent, changed_at
+        `SELECT id, entity, entity_id, action, actor_username, session_id, ip_address, user_agent, changed_at
          FROM audit_log
          ORDER BY id DESC
          LIMIT 50`
       );
       res.json({ data: rows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin-only: Login Sessions & Visit Monitor (who logged in, date/time, duration, IP, optional actions count)
+  router.get('/sessions', requireAuth, requireAdmin, async (req, res, next) => {
+    try {
+      const { username, from, to, q, limit = '100' } = req.query;
+      const limitNum = Math.min(500, Math.max(1, Number(limit) || 100));
+      const conditions = [];
+      const params = [];
+
+      if (username && String(username).trim() && username !== 'all') {
+        conditions.push('LOWER(s.username) = ?');
+        params.push(String(username).trim().toLowerCase());
+      }
+      if (from) {
+        conditions.push('CAST(s.started_at AS TEXT) >= ?');
+        params.push(String(from).trim());
+      }
+      if (to) {
+        conditions.push('CAST(s.started_at AS TEXT) <= ?');
+        params.push(`${String(to).trim()} 23:59:59`);
+      }
+      if (q && String(q).trim()) {
+        const like = `%${String(q).trim()}%`;
+        conditions.push('(s.username LIKE ? OR s.display_name LIKE ? OR COALESCE(s.ip_address, \'\') LIKE ?)');
+        params.push(like, like, like);
+      }
+
+      const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const [rawSessions, usersList] = await Promise.all([
+        db.all(
+          `SELECT s.id, s.user_id, s.username, s.display_name, s.role, s.ip_address, s.user_agent,
+                  s.started_at, s.last_seen_at, s.ended_at,
+                  (SELECT COUNT(*) FROM audit_log a WHERE a.session_id = s.id AND a.action NOT IN ('login', 'logout')) AS actions_count
+           FROM user_sessions s
+           ${where}
+           ORDER BY s.id DESC
+           LIMIT ?`,
+          [...params, limitNum]
+        ),
+        db.all('SELECT username, display_name, role FROM users ORDER BY id ASC'),
+      ]);
+
+      const nowMs = Date.now();
+      const todayPrefix = new Date().toISOString().slice(0, 10);
+      const uniqueUsers = new Set();
+      const uniqueIps = new Set();
+      let onlineNow = 0;
+      let loginsToday = 0;
+
+      const sessions = rawSessions.map((s) => {
+        const startedIso = toIsoUtc(s.started_at);
+        const lastSeenIso = toIsoUtc(s.last_seen_at) || startedIso;
+        const endedIso = toIsoUtc(s.ended_at);
+        const startMs = startedIso ? new Date(startedIso).getTime() : nowMs;
+        const endMs = new Date(endedIso || lastSeenIso || startedIso).getTime();
+        const lastMs = lastSeenIso ? new Date(lastSeenIso).getTime() : startMs;
+        const durationSeconds = Math.max(0, Math.round((endMs - startMs) / 1000));
+        const isOnline = !endedIso && nowMs - lastMs < 2.5 * 60 * 1000;
+
+        if (isOnline) onlineNow++;
+        if (startedIso && startedIso.slice(0, 10) === todayPrefix) loginsToday++;
+        if (s.username) uniqueUsers.add(s.username);
+        if (s.ip_address) uniqueIps.add(s.ip_address);
+
+        return {
+          id: Number(s.id),
+          user_id: Number(s.user_id),
+          username: s.username,
+          display_name: s.display_name,
+          role: s.role,
+          ip_address: s.ip_address || null,
+          user_agent: s.user_agent || null,
+          started_at: startedIso,
+          last_seen_at: lastSeenIso,
+          ended_at: endedIso,
+          duration_seconds: durationSeconds,
+          is_online: isOnline,
+          actions_count: Number(s.actions_count ?? 0),
+        };
+      });
+
+      res.json({
+        summary: {
+          online_now: onlineNow,
+          logins_today: loginsToday,
+          total_sessions: sessions.length,
+          unique_users: uniqueUsers.size,
+          unique_ips: uniqueIps.size,
+        },
+        users: usersList,
+        data: sessions,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin-only: Optional on-demand drill-down of what a user did during a specific session
+  router.get('/sessions/:id/actions', requireAuth, requireAdmin, async (req, res, next) => {
+    try {
+      const sessionId = Number(req.params.id);
+      const session = await db.get('SELECT id, username, display_name, started_at, last_seen_at, ended_at FROM user_sessions WHERE id = ?', [
+        sessionId,
+      ]);
+      if (!session) throw new ApiError(404, 'NOT_FOUND', 'Session not found.');
+
+      const rows = await db.all(
+        `SELECT id, entity, entity_id, action, actor_username, ip_address, old_values, new_values, changed_at
+         FROM audit_log
+         WHERE session_id = ?
+         ORDER BY id ASC`,
+        [sessionId]
+      );
+
+      const actions = rows.map((r) => ({
+        id: Number(r.id),
+        entity: r.entity,
+        entity_id: r.entity_id != null ? Number(r.entity_id) : null,
+        action: r.action,
+        actor_username: r.actor_username,
+        ip_address: r.ip_address,
+        changed_at: toIsoUtc(r.changed_at),
+        details: summarizeAuditValues(r.entity, r.action, r.new_values, r.old_values),
+      }));
+
+      res.json({ session_id: sessionId, data: actions });
     } catch (err) {
       next(err);
     }
@@ -251,7 +480,7 @@ export function createAuthRouter(db) {
       const created = await db.get('SELECT id, username, display_name, role, is_active, created_at FROM users WHERE id = ?', [
         info.lastInsertRowid,
       ]);
-      await logAudit(db, 'user', created.id, 'create', null, { username, role });
+      await logAudit(db, 'user', created.id, 'create', null, { username, role }, auditMeta(req));
       res.status(201).json({ data: { ...created, is_active: Boolean(created.is_active) } });
     } catch (err) {
       next(err);
@@ -269,6 +498,7 @@ export function createAuthRouter(db) {
 
       const nextActive = user.is_active ? 0 : 1;
       await db.run('UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextActive, id]);
+      await logAudit(db, 'user', id, nextActive ? 'reactivate' : 'deactivate', null, { is_active: Boolean(nextActive) }, auditMeta(req));
       res.json({ ok: true, is_active: Boolean(nextActive) });
     } catch (err) {
       next(err);

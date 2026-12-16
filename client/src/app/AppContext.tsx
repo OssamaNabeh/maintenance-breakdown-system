@@ -111,9 +111,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const tok = getAuthToken();
+    if (tok) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+        keepalive: true,
+      }).catch(() => {});
+    }
     setAuthToken(null);
     setUser(null);
   }, []);
+
+  // Periodic lightweight heartbeat so admin can see live online status & accurate session duration
+  useEffect(() => {
+    if (!user) return;
+    const ping = () => {
+      const tok = getAuthToken();
+      if (!tok) return;
+      fetch('/api/auth/heartbeat', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+        keepalive: true,
+      }).catch(() => {});
+    };
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') ping();
+    }, 60_000);
+
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') ping();
+    };
+    window.addEventListener('pagehide', ping);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('pagehide', ping);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [user]);
 
   const notify = useCallback((message: string, type: ToastItem['type'] = 'success') => {
     const id = Date.now() + Math.random();

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import { ApiError } from '../rules.js';
 
 export function createTechniciansRouter(db) {
@@ -74,7 +74,7 @@ export function createTechniciansRouter(db) {
       ]);
 
       const created = await getTechById(db, info.lastInsertRowid);
-      await logAudit(db, 'technician', created.id, 'create', null, created);
+      await logAudit(db, 'technician', created.id, 'create', null, created, auditMeta(req));
       res.status(201).json({ data: created });
     } catch (err) {
       next(err);
@@ -106,7 +106,7 @@ export function createTechniciansRouter(db) {
       );
 
       const updated = await getTechById(db, id);
-      await logAudit(db, 'technician', id, 'update', existing, updated);
+      await logAudit(db, 'technician', id, 'update', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -124,7 +124,7 @@ export function createTechniciansRouter(db) {
         [id]
       );
       const updated = await getTechById(db, id);
-      await logAudit(db, 'technician', id, 'deactivate', existing, updated);
+      await logAudit(db, 'technician', id, 'deactivate', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -142,7 +142,7 @@ export function createTechniciansRouter(db) {
         [id]
       );
       const updated = await getTechById(db, id);
-      await logAudit(db, 'technician', id, 'reactivate', existing, updated);
+      await logAudit(db, 'technician', id, 'reactivate', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);

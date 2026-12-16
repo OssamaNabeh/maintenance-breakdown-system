@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   CalendarX,
@@ -44,7 +45,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const drawerItems = [
     ...navItems,
     ...(user?.role === 'admin'
-      ? [{ to: '/settings?tab=users', label: lang === 'ar' ? 'المستخدمين والنشاط' : 'Users & Activity', icon: Users }]
+      ? [
+          { to: '/activity', label: tr('navActivity'), icon: Activity },
+          { to: '/settings?tab=users', label: lang === 'ar' ? 'إدارة الحسابات' : 'User Accounts', icon: Users },
+        ]
       : []),
     { to: '/settings', label: tr('navSettings'), icon: SlidersHorizontal },
   ];
@@ -96,14 +100,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
 
           {user?.role === 'admin' && (
-            <button
-              className="icon-btn"
-              onClick={() => navigate('/settings?tab=users')}
-              title={lang === 'ar' ? 'المستخدمين وسجل الدخول' : 'Users & Login Activity'}
-              aria-label="Users and Activity"
-            >
-              <Users size={17} />
-            </button>
+            <>
+              <button
+                className="icon-btn"
+                onClick={() => navigate('/activity')}
+                title={tr('activityTitle')}
+                aria-label={tr('activityTitle')}
+              >
+                <Activity size={17} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => navigate('/settings?tab=users')}
+                title={lang === 'ar' ? 'إدارة الحسابات' : 'User Accounts'}
+                aria-label="User Accounts"
+              >
+                <Users size={17} />
+              </button>
+            </>
           )}
 
           <button

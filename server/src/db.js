@@ -290,12 +290,29 @@ export async function initSchema(db) {
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS user_sessions (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        username TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        ip_address TEXT,
+        user_agent TEXT,
+        started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ended_at TIMESTAMP
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_started ON user_sessions(started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, started_at DESC);
+
       CREATE TABLE IF NOT EXISTS audit_log (
         id SERIAL PRIMARY KEY,
         entity TEXT NOT NULL,
         entity_id INTEGER,
         action TEXT NOT NULL,
         actor_username TEXT,
+        session_id INTEGER,
         ip_address TEXT,
         user_agent TEXT,
         old_values TEXT,
@@ -310,8 +327,11 @@ export async function initSchema(db) {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_username TEXT;
+      ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS session_id INTEGER;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ip_address TEXT;
       ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS user_agent TEXT;
+      CREATE INDEX IF NOT EXISTS idx_audit_log_session ON audit_log(session_id);
+      ALTER TABLE user_sessions ENABLE ROW LEVEL SECURITY;
       INSERT INTO settings (key, value) VALUES
         ('classification_threshold_minutes', '300'),
         ('classification_boundary_rule', 'minor'),
@@ -447,12 +467,29 @@ export async function initSchema(db) {
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS user_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        username TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        ip_address TEXT,
+        user_agent TEXT,
+        started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ended_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_started ON user_sessions(started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, started_at DESC);
+
       CREATE TABLE IF NOT EXISTS audit_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         entity TEXT NOT NULL,
         entity_id INTEGER,
         action TEXT NOT NULL,
         actor_username TEXT,
+        session_id INTEGER,
         ip_address TEXT,
         user_agent TEXT,
         old_values TEXT,
@@ -466,8 +503,10 @@ export async function initSchema(db) {
       'ALTER TABLE users ADD COLUMN last_login_at TEXT',
       'ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE audit_log ADD COLUMN actor_username TEXT',
+      'ALTER TABLE audit_log ADD COLUMN session_id INTEGER',
       'ALTER TABLE audit_log ADD COLUMN ip_address TEXT',
       'ALTER TABLE audit_log ADD COLUMN user_agent TEXT',
+      'CREATE INDEX IF NOT EXISTS idx_audit_log_session ON audit_log(session_id)',
     ]) {
       try {
         await db.exec(stmt);
@@ -488,15 +527,28 @@ export async function initSchema(db) {
   }
 }
 
+export function auditMeta(req, overrides = {}) {
+  const fwd = req?.headers?.['x-forwarded-for'];
+  const ip = typeof fwd === 'string' ? fwd.split(',')[0].trim() : req?.socket?.remoteAddress || null;
+  const ua = String(req?.headers?.['user-agent'] || '').slice(0, 200) || null;
+  return {
+    actor_username: overrides.actor_username ?? req?.user?.username ?? null,
+    session_id: overrides.session_id ?? req?.user?.session_id ?? null,
+    ip_address: overrides.ip_address ?? ip,
+    user_agent: overrides.user_agent ?? ua,
+  };
+}
+
 export async function logAudit(db, entity, entityId, action, oldValues = null, newValues = null, meta = {}) {
   await db.run(
-    `INSERT INTO audit_log (entity, entity_id, action, actor_username, ip_address, user_agent, old_values, new_values)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_log (entity, entity_id, action, actor_username, session_id, ip_address, user_agent, old_values, new_values)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entity,
       entityId ?? null,
       action,
       meta.actor_username ?? null,
+      meta.session_id ?? null,
       meta.ip_address ?? null,
       meta.user_agent ?? null,
       oldValues ? JSON.stringify(oldValues) : null,

@@ -16,6 +16,7 @@ const MachinesPage = lazy(() => import('./pages/MachinesPage').then((m) => ({ de
 const TechniciansPage = lazy(() => import('./pages/TechniciansPage').then((m) => ({ default: m.TechniciansPage })));
 const DaysOffPage = lazy(() => import('./pages/DaysOffPage').then((m) => ({ default: m.DaysOffPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const ActivityPage = lazy(() => import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })));
 
 function PageLoader() {
   return (
@@ -56,6 +57,7 @@ function AppRoutes() {
           <Route path="/machines" element={<MachinesPage />} />
           <Route path="/technicians" element={<TechniciansPage />} />
           <Route path="/days-off" element={<DaysOffPage />} />
+          <Route path="/activity" element={<ActivityPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/analysis/up-to-date" replace />} />
         </Routes>

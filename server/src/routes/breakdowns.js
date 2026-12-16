@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import {
   ApiError,
   buildUniqueKey,
@@ -382,10 +382,7 @@ export function createBreakdownsRouter(db) {
       );
 
       const created = formatBreakdownRow(await getBreakdownDetail(db, info.lastInsertRowid), settings);
-      await logAudit(db, 'breakdown', created.id, 'create', null, created, {
-        actor_username: req.user?.username,
-        ip_address: String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null,
-      });
+      await logAudit(db, 'breakdown', created.id, 'create', null, created, auditMeta(req));
 
       res.status(201).json({
         data: { ...created, repeated_key_count: priorCount },
@@ -456,7 +453,7 @@ export function createBreakdownsRouter(db) {
       );
 
       const updated = formatBreakdownRow(await getBreakdownDetail(db, id), settings);
-      await logAudit(db, 'breakdown', id, 'update', existing, updated, { actor_username: req.user?.username });
+      await logAudit(db, 'breakdown', id, 'update', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -479,7 +476,7 @@ export function createBreakdownsRouter(db) {
       );
 
       const updated = formatBreakdownRow(await getBreakdownDetail(db, id), settings);
-      await logAudit(db, 'breakdown', id, 'remove', existing, updated, { actor_username: req.user?.username });
+      await logAudit(db, 'breakdown', id, 'remove', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -501,7 +498,7 @@ export function createBreakdownsRouter(db) {
       );
 
       const updated = formatBreakdownRow(await getBreakdownDetail(db, id), settings);
-      await logAudit(db, 'breakdown', id, 'restore', existing, updated);
+      await logAudit(db, 'breakdown', id, 'restore', existing, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import {
   ApiError,
   ARABIC_MONTHS,
@@ -91,7 +91,7 @@ export function createDaysOffRouter(db) {
 
       const settings = await getSettings(db);
       const info = await getAvailableMinutesForMonth(db, year, month, settings.hours_per_day, plantId);
-      await logAudit(db, 'days_off', null, 'update', existing, { year, month, plantId, days_off: daysOff });
+      await logAudit(db, 'days_off', null, 'update', existing, { year, month, plantId, days_off: daysOff }, auditMeta(req));
 
       res.json({
         data: {

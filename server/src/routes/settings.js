@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import XLSX from 'xlsx';
-import { logAudit } from '../db.js';
+import { auditMeta, logAudit } from '../db.js';
 import { requireAdmin } from '../auth.js';
 import { ApiError, ARABIC_MONTHS, buildUniqueKey, getSettings } from '../rules.js';
 
@@ -69,7 +69,7 @@ export function createSettingsAndImportRouter(db) {
       await db.run(upsertSql, ['hours_per_day', String(hoursPerDay)]);
 
       const updated = await getSettings(db);
-      await logAudit(db, 'settings', null, 'update', current, updated);
+      await logAudit(db, 'settings', null, 'update', current, updated, auditMeta(req));
       res.json({ data: updated });
     } catch (err) {
       next(err);
@@ -312,7 +312,7 @@ export function createSettingsAndImportRouter(db) {
         }
       });
 
-      await logAudit(db, 'import', null, 'excel_import', null, { inserted, daysOffCount: daysOffRows.length });
+      await logAudit(db, 'import', null, 'excel_import', null, { inserted, daysOffCount: daysOffRows.length }, auditMeta(req));
 
       res.json({
         mode: 'commit',
