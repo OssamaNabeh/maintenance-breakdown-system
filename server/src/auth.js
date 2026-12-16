@@ -125,6 +125,59 @@ function nowUtcSql() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
+function shiftIsoDate(ymd, deltaDays) {
+  const m = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return String(ymd || '').trim();
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+async function touchOrEnsureSession(db, req) {
+  const nowTs = nowUtcSql();
+  if (req.user.session_id) {
+    const res = await db.run(
+      `UPDATE user_sessions
+       SET last_seen_at = ?
+       WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+      [nowTs, req.user.session_id, req.user.id]
+    );
+    if (res.changes > 0) return { sessionId: req.user.session_id, refreshedToken: null };
+  }
+
+  // Fallback for tokens issued before user_sessions existed (or after a closed session):
+  // reuse a recent open session (< 30 min idle) or open a new live session automatically.
+  const openRecent = await db.get(
+    `SELECT id, last_seen_at FROM user_sessions
+     WHERE user_id = ? AND ended_at IS NULL
+     ORDER BY id DESC LIMIT 1`,
+    [req.user.id]
+  );
+  if (openRecent) {
+    const lastIso = toIsoUtc(openRecent.last_seen_at);
+    const ageMs = lastIso ? Date.now() - new Date(lastIso).getTime() : Infinity;
+    if (ageMs < 30 * 60 * 1000) {
+      await db.run(`UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`, [nowTs, openRecent.id]);
+      const u = await db.get('SELECT id, username, display_name, role FROM users WHERE id = ?', [req.user.id]);
+      return {
+        sessionId: Number(openRecent.id),
+        refreshedToken: u ? signToken(u, Number(openRecent.id)) : null,
+      };
+    }
+  }
+
+  const u = await db.get('SELECT id, username, display_name, role, is_active FROM users WHERE id = ?', [req.user.id]);
+  if (!u || !u.is_active) return { sessionId: null, refreshedToken: null };
+
+  const meta = auditMeta(req, { actor_username: u.username });
+  const inserted = await db.insert(
+    `INSERT INTO user_sessions (user_id, username, display_name, role, ip_address, user_agent, started_at, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [u.id, u.username, u.display_name, u.role, meta.ip_address, meta.user_agent, nowTs, nowTs]
+  );
+  const newSid = Number(inserted.lastInsertRowid);
+  return { sessionId: newSid, refreshedToken: signToken(u, newSid) };
+}
+
 function summarizeAuditValues(entity, action, newValuesStr, oldValuesStr) {
   try {
     const nv = newValuesStr ? JSON.parse(newValuesStr) : null;
@@ -231,15 +284,8 @@ export function createAuthRouter(db) {
   // Lightweight session heartbeat: keeps track of how long a user stays active
   router.post('/heartbeat', requireAuth, async (req, res, next) => {
     try {
-      if (req.user.session_id) {
-        await db.run(
-          `UPDATE user_sessions
-           SET last_seen_at = ?
-           WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
-          [nowUtcSql(), req.user.session_id, req.user.id]
-        );
-      }
-      res.json({ ok: true });
+      const { sessionId, refreshedToken } = await touchOrEnsureSession(db, req);
+      res.json({ ok: true, session_id: sessionId, ...(refreshedToken ? { token: refreshedToken } : {}) });
     } catch (err) {
       next(err);
     }
@@ -272,7 +318,11 @@ export function createAuthRouter(db) {
       if (!user || !user.is_active) {
         throw new ApiError(401, 'UNAUTHORIZED', 'Session invalid.');
       }
-      res.json({ user: { id: user.id, username: user.username, display_name: user.display_name, role: user.role } });
+      const { refreshedToken } = await touchOrEnsureSession(db, req);
+      res.json({
+        user: { id: user.id, username: user.username, display_name: user.display_name, role: user.role },
+        ...(refreshedToken ? { token: refreshedToken } : {}),
+      });
     } catch (err) {
       next(err);
     }
@@ -346,17 +396,23 @@ export function createAuthRouter(db) {
       const conditions = [];
       const params = [];
 
+      const fromClean = from ? String(from).trim() : '';
+      const toClean = to ? String(to).trim() : '';
+
       if (username && String(username).trim() && username !== 'all') {
         conditions.push('LOWER(s.username) = ?');
         params.push(String(username).trim().toLowerCase());
       }
-      if (from) {
-        conditions.push('CAST(s.started_at AS TEXT) >= ?');
-        params.push(String(from).trim());
+      // Broaden SQL window by ±1 day so UTC vs Africa/Cairo (+02/+03) midnight offset never drops today's logins,
+      // and include active cross-midnight sessions whose last_seen_at falls within the requested Cairo date range.
+      if (fromClean) {
+        conditions.push('(CAST(s.started_at AS TEXT) >= ? OR CAST(s.last_seen_at AS TEXT) >= ?)');
+        const sqlFrom = shiftIsoDate(fromClean, -1);
+        params.push(sqlFrom, sqlFrom);
       }
-      if (to) {
+      if (toClean) {
         conditions.push('CAST(s.started_at AS TEXT) <= ?');
-        params.push(`${String(to).trim()} 23:59:59`);
+        params.push(`${shiftIsoDate(toClean, 1)} 23:59:59`);
       }
       if (q && String(q).trim()) {
         const like = `%${String(q).trim()}%`;
@@ -387,22 +443,30 @@ export function createAuthRouter(db) {
       let onlineNow = 0;
       let loginsToday = 0;
 
-      const sessions = rawSessions.map((s) => {
+      const sessions = [];
+      for (const s of rawSessions) {
         const startedIso = toIsoUtc(s.started_at);
         const lastSeenIso = toIsoUtc(s.last_seen_at) || startedIso;
         const endedIso = toIsoUtc(s.ended_at);
         const startMs = startedIso ? new Date(startedIso).getTime() : nowMs;
         const endMs = new Date(endedIso || lastSeenIso || startedIso).getTime();
         const lastMs = lastSeenIso ? new Date(lastSeenIso).getTime() : startMs;
+
+        // Exact Egypt (Africa/Cairo) date range check!
+        const startCairo = cairoDate(new Date(startMs));
+        const lastCairo = cairoDate(new Date(lastMs));
+        if (fromClean && startCairo < fromClean && lastCairo < fromClean) continue;
+        if (toClean && startCairo > toClean) continue;
+
         const durationSeconds = Math.max(0, Math.round((endMs - startMs) / 1000));
-        const isOnline = !endedIso && nowMs - lastMs < 2.5 * 60 * 1000;
+        const isOnline = !endedIso && nowMs - lastMs < 3 * 60 * 1000;
 
         if (isOnline) onlineNow++;
-        if (startedIso && cairoDate(new Date(startMs)) === todayCairo) loginsToday++;
+        if (startedIso && startCairo === todayCairo) loginsToday++;
         if (s.username) uniqueUsers.add(s.username);
         if (s.ip_address) uniqueIps.add(s.ip_address);
 
-        return {
+        sessions.push({
           id: Number(s.id),
           user_id: Number(s.user_id),
           username: s.username,
@@ -416,8 +480,8 @@ export function createAuthRouter(db) {
           duration_seconds: durationSeconds,
           is_online: isOnline,
           actions_count: Number(s.actions_count ?? 0),
-        };
-      });
+        });
+      }
 
       res.json({
         summary: {

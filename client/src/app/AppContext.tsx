@@ -84,7 +84,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         // PERFORMANCE: verify the session and load settings at the same time
-        const [res] = await Promise.all([api.get<{ user: AuthUser }>('/auth/me'), refreshSettings()]);
+        const [res] = await Promise.all([api.get<{ user: AuthUser; token?: string }>('/auth/me'), refreshSettings()]);
+        if (res.token) localStorage.setItem('maint_token', res.token);
         setUser(res.user);
       } catch {
         setAuthToken(null);
@@ -133,22 +134,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         headers: { Authorization: `Bearer ${tok}` },
         keepalive: true,
-      }).catch(() => {});
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.token) localStorage.setItem('maint_token', data.token);
+        })
+        .catch(() => {});
     };
+
+    // Ping immediately on mount so active sessions appear Online right away
+    ping();
 
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') ping();
-    }, 60_000);
+    }, 30_000);
 
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') ping();
-    };
+    const onVisibility = () => ping();
     window.addEventListener('pagehide', ping);
-    document.addEventListener('visibilitychange', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearInterval(interval);
       window.removeEventListener('pagehide', ping);
-      document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [user]);
 

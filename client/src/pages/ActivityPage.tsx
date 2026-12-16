@@ -239,9 +239,9 @@ export function ActivityPage() {
   const [actionsLoading, setActionsLoading] = useState(false);
 
   const load = useCallback(
-    async (bustCache = false) => {
+    async (bustCache = false, silent = false) => {
       if (bustCache) clearApiCache();
-      setLoading(true);
+      if (!silent) setLoading(true);
       try {
         const params = new URLSearchParams();
         if (usernameFilter && usernameFilter !== 'all') params.set('username', usernameFilter);
@@ -256,9 +256,9 @@ export function ActivityPage() {
         if (res.summary) setSummary(res.summary);
         if (res.users) setUsersList(res.users);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to load sessions', 'error');
+        if (!silent) notify(err instanceof Error ? err.message : 'Failed to load sessions', 'error');
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [usernameFilter, fromDate, toDate, searchText, notify]
@@ -266,8 +266,14 @@ export function ActivityPage() {
 
   useEffect(() => {
     if (user?.role !== 'admin') return;
-    const timer = setTimeout(() => load(false), 180);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => load(true, false), 150);
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible') load(true, true);
+    }, 15_000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(poll);
+    };
   }, [load, user?.role]);
 
   const openActionsDrawer = async (s: SessionRow) => {
@@ -309,9 +315,16 @@ export function ActivityPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className="kpi-grid" style={{ marginBottom: 16 }}>
-        <div className="kpi-card">
-          <div className="kpi-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <div className="card" style={{ padding: '14px 16px' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
             <span
               style={{
                 width: 8,
@@ -323,28 +336,28 @@ export function ActivityPage() {
             />
             {lang === 'ar' ? 'متصل الآن' : 'Online Now'}
           </div>
-          <div className="kpi-value num">{summary.online_now}</div>
+          <div className="num" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{summary.online_now}</div>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
+        <div className="card" style={{ padding: '14px 16px' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
             <Clock size={13} style={{ verticalAlign: -2, marginInlineEnd: 4 }} />
             {lang === 'ar' ? 'دخول اليوم' : 'Logins Today'}
           </div>
-          <div className="kpi-value num">{summary.logins_today}</div>
+          <div className="num" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{summary.logins_today}</div>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
+        <div className="card" style={{ padding: '14px 16px' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
             <Activity size={13} style={{ verticalAlign: -2, marginInlineEnd: 4 }} />
             {lang === 'ar' ? 'إجمالي الجلسات' : 'Total Sessions'}
           </div>
-          <div className="kpi-value num">{summary.total_sessions}</div>
+          <div className="num" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{summary.total_sessions}</div>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
+        <div className="card" style={{ padding: '14px 16px' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
             <Users size={13} style={{ verticalAlign: -2, marginInlineEnd: 4 }} />
             {lang === 'ar' ? 'مستخدمون / IPs' : 'Users / Unique IPs'}
           </div>
-          <div className="kpi-value num">
+          <div className="num" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
             {summary.unique_users} <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 500 }}>/ {summary.unique_ips} IP</span>
           </div>
         </div>

@@ -277,6 +277,17 @@ try {
   const sessionsRes = await req('GET', '/auth/sessions', null, adminLogin.json.token);
   assert.equal(sessionsRes.status, 200);
   assert.ok(sessionsRes.json.data.length >= 2, 'Expected at least 2 sessions');
+
+  // Verify Cairo-timezone date filtering works even between 00:00 and 02:00 AM Cairo (when UTC date is yesterday!)
+  const todayCairoStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+  const cairoFilteredRes = await req(
+    'GET',
+    `/auth/sessions?username=engineer&from=${todayCairoStr}&to=${todayCairoStr}`,
+    null,
+    adminLogin.json.token
+  );
+  assert.equal(cairoFilteredRes.status, 200);
+  assert.ok(cairoFilteredRes.json.data.length >= 1, 'Cairo date filter must match today sessions across UTC midnight');
   const engSess = sessionsRes.json.data.find((s) => s.username === 'engineer');
   assert.ok(engSess, 'Engineer session missing');
   assert.ok(engSess.ended_at, 'Engineer session should have ended_at after logout');
