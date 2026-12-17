@@ -198,7 +198,12 @@ export function createSettingsAndImportRouter(db) {
       const colTech = findCol('المسئول', 'technician', 'responsible');
       const colDesc = findCol('توصيف العطل', 'description');
       const colDur = findCol('مدة العطل', 'duration');
-      const colSol = findCol('الحل', 'solution');
+      const colSol = headers.findIndex(
+        (h, idx) =>
+          idx !== colTech &&
+          !h.includes('المسئول') &&
+          (h.includes('الحل') || h.includes('قطعة الغيار') || h.toLowerCase().includes('solution'))
+      );
       const colProd = findCol('هل أثر', 'production effect');
       const colProdDur = findCol('مدة التأثير', 'effect duration');
 
