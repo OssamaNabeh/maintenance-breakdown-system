@@ -11,19 +11,53 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+function parseMonthNumber(val) {
+  if (val == null || val === '') return null;
+  const num = Number(val);
+  if (Number.isInteger(num) && num >= 1 && num <= 12) return num;
+  const norm = normalizeArabic(String(val));
+  if (!norm) return null;
+  const normalizedMonths = ARABIC_MONTHS.map((m) => normalizeArabic(m));
+  const idx = normalizedMonths.indexOf(norm);
+  if (idx >= 0) return idx + 1;
+  // Common Arabic spelling variants (e.g. يونيو vs يونيه)
+  if (norm === 'يونيو') return 6;
+  return null;
+}
+
+function buildValidIsoDate(y, m, d) {
+  if (!Number.isInteger(y) || y < 2000 || y > 2100) return null;
+  if (!Number.isInteger(m) || m < 1 || m > 12) return null;
+  const maxDay = new Date(y, m, 0).getDate();
+  if (!Number.isInteger(d) || d < 1 || d > maxDay) return null;
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 function excelSerialToIsoDate(val) {
   if (val == null || val === '') return null;
   if (typeof val === 'number') {
     const d = XLSX.SSF.parse_date_code(val);
     if (!d) return null;
-    return `${String(d.y).padStart(4, '0')}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
+    return buildValidIsoDate(d.y, d.m, d.d);
   }
   const s = String(val).trim();
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return iso[0];
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    return buildValidIsoDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  }
+  // Egyptian / Arabic DMY text format (e.g. "13-4-2026" or "13/04/2026")
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    const a = Number(dmy[1]);
+    const b = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    if (a > 12 && b <= 12) return buildValidIsoDate(y, b, a);
+    if (b > 12 && a <= 12) return buildValidIsoDate(y, a, b);
+    return buildValidIsoDate(y, b, a);
+  }
   const d = new Date(s);
   if (!Number.isNaN(d.getTime())) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return buildValidIsoDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
   }
   return null;
 }
@@ -154,6 +188,9 @@ export function createSettingsAndImportRouter(db) {
 
       const colSerial = findCol('م', 'serial', 'no.');
       const colPlant = findCol('المصنع', 'plant');
+      const colYear = headers.findIndex((h) => h === 'السنة' || h.includes('السنة'));
+      const colMonth = headers.findIndex((h) => h === 'الشهر' || h.includes('الشهر'));
+      const colDay = headers.findIndex((h) => h === 'اليوم' || h.includes('اليوم'));
       const colDate = findCol('التاريخ', 'date');
       const colDept = findCol('القسم', 'department');
       const colType = findCol('نوع المعدة', 'machine type');
@@ -202,7 +239,11 @@ export function createSettingsAndImportRouter(db) {
         const dept = colDept >= 0 ? String(row[colDept] ?? '').trim() : '';
         const mType = colType >= 0 ? String(row[colType] ?? '').trim() : '';
         const tech = colTech >= 0 ? String(row[colTech] ?? '').trim() : '';
-        const bDate = colDate >= 0 ? excelSerialToIsoDate(row[colDate]) : null;
+        const ymdDate =
+          colYear >= 0 && colMonth >= 0 && colDay >= 0
+            ? buildValidIsoDate(Number(row[colYear]), parseMonthNumber(row[colMonth]), Number(row[colDay]))
+            : null;
+        const bDate = ymdDate || (colDate >= 0 ? excelSerialToIsoDate(row[colDate]) : null);
         const rawDur = colDur >= 0 ? row[colDur] : null;
         const duration = rawDur === null || rawDur === '' ? null : Math.round(Number(rawDur));
         const solution = colSol >= 0 && row[colSol] != null ? String(row[colSol]) : '';
