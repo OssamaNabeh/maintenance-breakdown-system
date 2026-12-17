@@ -239,6 +239,26 @@ try {
   assert.equal(cmpMach.items.length, 1);
   assert.equal(cmpMach.items[0].total_count, 5);
 
+  // New: YoY comparison for Technician & Machine + Department scope + Executive Dashboard
+  const cmpTechYoy = (await req('GET', `/analysis/compare?mode=technician&ids=${tech.id}&year_a=2025&year_b=2026`)).json;
+  assert.equal(cmpTechYoy.yoy, true);
+  assert.equal(cmpTechYoy.items.length, 1);
+  assert.equal(cmpTechYoy.items[0].metrics_a.total_count, 0);
+  assert.equal(cmpTechYoy.items[0].metrics_b.total_count, 5);
+  assert.equal(cmpTechYoy.items[0].monthly_series.length, 12);
+
+  const cmpMachYoy = (await req('GET', `/analysis/compare?mode=machine&ids=${m1.id}&year_a=2025&year_b=2026`)).json;
+  assert.equal(cmpMachYoy.yoy, true);
+  assert.equal(cmpMachYoy.items[0].metrics_b.total_count, 5);
+
+  const dashRes = await req('GET', '/analysis/dashboard?year=2026');
+  assert.equal(dashRes.status, 200);
+  assert.equal(dashRes.json.kpis.total_count, 5);
+  assert.ok(dashRes.json.pareto_machines.length >= 1, 'Dashboard Pareto should include machines');
+  assert.equal(dashRes.json.multi_year_trend.length, 12);
+  assert.ok(dashRes.json.heatmap.by_plant.rows.length >= 1, 'Dashboard heatmap should include plants');
+  assert.ok(dashRes.json.recurring_watchlist.length >= 1, 'Dashboard watchlist should include repeated fault');
+
   // Full 6-sheet Excel Export as Admin (with LIVE formulas & 4 native OpenXML charts)
   const expRes = await fetch(`${base}/analysis/export?year=2026`, {
     headers: { Authorization: `Bearer ${adminLogin.json.token}` },

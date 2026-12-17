@@ -6,6 +6,7 @@ import {
   BarChart3,
   CalendarX,
   Cog,
+  Gauge,
   GitCompare,
   Globe,
   Layers,
@@ -33,6 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     location.pathname.startsWith('/analysis') && !location.pathname.startsWith('/analysis/duplicates');
 
   const navItems = [
+    { to: '/dashboard', label: tr('navDashboard'), icon: Gauge },
     { to: '/analysis/up-to-date', label: tr('navAnalysis'), icon: BarChart3, customActive: isAnalysisRoute },
     { to: '/compare', label: tr('navCompare'), icon: GitCompare },
     { to: '/breakdowns', label: tr('navBreakdowns'), icon: AlertTriangle },
@@ -67,7 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Menu size={20} />
           </button>
-          <NavLink to="/analysis/up-to-date" className="topnav-brand">
+          <NavLink to="/dashboard" className="topnav-brand">
             <span className="brand-mark">
               <Layers size={15} strokeWidth={2.2} />
             </span>

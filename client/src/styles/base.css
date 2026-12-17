@@ -1303,3 +1303,30 @@ textarea {
     max-width: none;
   }
 }
+
+@media print {
+  .topnav,
+  .mobile-bottom-nav,
+  .mobile-drawer,
+  .mobile-drawer-overlay,
+  .app-footer,
+  .toast-container,
+  .no-print {
+    display: none !important;
+  }
+  body,
+  .app-shell {
+    background: #ffffff !important;
+    color: #111318 !important;
+  }
+  .page-content {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .card {
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border-color: #d5d9e0 !important;
+  }
+}

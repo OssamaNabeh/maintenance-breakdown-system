@@ -83,6 +83,26 @@ interface EntityCompareResponse {
   items: EntityCompareItem[];
 }
 
+interface EntityYoyItem {
+  group_id: number;
+  group_label: string;
+  is_active: boolean;
+  metrics_a: MetricBlock;
+  metrics_b: MetricBlock;
+  monthly_series: YearsCompareResponse['monthly_series'];
+}
+
+interface EntityYoyResponse {
+  mode: 'technician' | 'machine';
+  yoy: true;
+  year_a: number;
+  year_b: number;
+  month: number | null;
+  period_a: { from: string; to: string; working_days: number; available_minutes: number };
+  period_b: { from: string; to: string; working_days: number; available_minutes: number };
+  items: EntityYoyItem[];
+}
+
 interface RefOption {
   id: number;
   name: string;
@@ -106,20 +126,23 @@ export function ComparePage() {
   const [mode, setMode] = useState<'years' | 'technician' | 'machine'>('years');
 
   // Reference options
-  const [availableYears, setAvailableYears] = useState<number[]>([2024, 2025, 2026]);
+  const [availableYears, setAvailableYears] = useState<number[]>([2026, 2025, 2024]);
   const [plants, setPlants] = useState<RefOption[]>([]);
+  const [departments, setDepartments] = useState<RefOption[]>([]);
+  const [machineTypes, setMachineTypes] = useState<RefOption[]>([]);
   const [machines, setMachines] = useState<RefOption[]>([]);
   const [technicians, setTechnicians] = useState<RefOption[]>([]);
 
-  // Mode 1: Year vs Year state
-  const [yearA, setYearA] = useState<number>(2024);
-  const [yearB, setYearB] = useState<number>(2025);
+  // Mode 1: Year vs Year state (supports ALL 6 scopes!)
+  const [yearA, setYearA] = useState<number>(2025);
+  const [yearB, setYearB] = useState<number>(2026);
   const [monthFilter, setMonthFilter] = useState<string>('');
-  const [scopeType, setScopeType] = useState<'overall' | 'plant' | 'machine' | 'technician'>('overall');
+  const [scopeType, setScopeType] = useState<'overall' | 'plant' | 'department' | 'machine_type' | 'machine' | 'technician'>('overall');
   const [scopeId, setScopeId] = useState<string>('');
   const [chartMetric, setChartMetric] = useState<'mttr' | 'mtbf' | 'count' | 'major' | 'minor' | 'repair'>('mttr');
 
-  // Mode 2 & 3: Per Technician / Per Machine state
+  // Mode 2 & 3: Per Technician / Per Machine state (supports BOTH Year A vs Year B AND Single Period!)
+  const [entitySubMode, setEntitySubMode] = useState<'yoy' | 'single'>('yoy');
   const [entityYear, setEntityYear] = useState<string>('all');
   const [entityMonth, setEntityMonth] = useState<string>('');
   const [selectedTechIds, setSelectedTechIds] = useState<number[]>([]);
@@ -128,28 +151,30 @@ export function ComparePage() {
 
   const [yearsData, setYearsData] = useState<YearsCompareResponse | null>(null);
   const [entityData, setEntityData] = useState<EntityCompareResponse | null>(null);
+  const [entityYoyData, setEntityYoyData] = useState<EntityYoyResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     Promise.all([
       api.get<{ years: number[]; current_year: number }>('/analysis/years'),
       api.get<{ data: RefOption[] }>('/plants?is_active=all'),
+      api.get<{ data: RefOption[] }>('/departments?is_active=all'),
+      api.get<{ data: RefOption[] }>('/machine-types?is_active=all'),
       api.get<{ data: RefOption[] }>('/machines?is_active=all'),
       api.get<{ data: RefOption[] }>('/technicians?is_active=all'),
     ])
-      .then(([yRes, pRes, mRes, tRes]) => {
+      .then(([yRes, pRes, dRes, mtRes, mRes, tRes]) => {
         const cur = new Date().getFullYear();
         const yearSet = new Set([...(yRes.years || []), 2024, cur - 1, cur]);
         const sorted = Array.from(yearSet).sort((a, b) => b - a);
         setAvailableYears(sorted);
-        if (sorted.includes(2024) && sorted.includes(2025)) {
-          setYearA(2024);
-          setYearB(2025);
-        } else if (sorted.length >= 2) {
+        if (sorted.length >= 2) {
           setYearA(sorted[1]);
           setYearB(sorted[0]);
         }
         setPlants(pRes.data);
+        setDepartments(dRes.data);
+        setMachineTypes(mtRes.data);
         setMachines(mRes.data);
         setTechnicians(tRes.data);
       })
@@ -174,6 +199,17 @@ export function ComparePage() {
           if (scopeType !== 'overall' && scopeId) qs.set('entity_id', scopeId);
           const res = await api.get<YearsCompareResponse>(`/analysis/compare?${qs.toString()}`);
           if (!cancelled) setYearsData(res);
+        } else if (entitySubMode === 'yoy') {
+          const ids = mode === 'technician' ? selectedTechIds : selectedMachineIds;
+          const qs = new URLSearchParams({
+            mode,
+            year_a: String(yearA),
+            year_b: String(yearB),
+          });
+          if (entityMonth) qs.set('month', entityMonth);
+          if (ids.length > 0) qs.set('ids', ids.join(','));
+          const res = await api.get<EntityYoyResponse>(`/analysis/compare?${qs.toString()}`);
+          if (!cancelled) setEntityYoyData(res);
         } else {
           const ids = mode === 'technician' ? selectedTechIds : selectedMachineIds;
           const qs = new URLSearchParams({
@@ -193,7 +229,7 @@ export function ComparePage() {
     return () => {
       cancelled = true;
     };
-  }, [mode, yearA, yearB, monthFilter, scopeType, scopeId, entityYear, entityMonth, selectedTechIds, selectedMachineIds]);
+  }, [mode, entitySubMode, yearA, yearB, monthFilter, scopeType, scopeId, entityYear, entityMonth, selectedTechIds, selectedMachineIds]);
 
   const monthNames = lang === 'ar' ? ARABIC_MONTHS : ENGLISH_MONTHS;
 
@@ -229,7 +265,17 @@ export function ComparePage() {
   }, [yearsData, chartMetric, lang]);
 
   const scopeOptions =
-    scopeType === 'plant' ? plants : scopeType === 'machine' ? machines : scopeType === 'technician' ? technicians : [];
+    scopeType === 'plant'
+      ? plants
+      : scopeType === 'department'
+        ? departments
+        : scopeType === 'machine_type'
+          ? machineTypes
+          : scopeType === 'machine'
+            ? machines
+            : scopeType === 'technician'
+              ? technicians
+              : [];
 
   const activeEntityOptions = mode === 'technician' ? technicians : machines;
   const activeSelectedIds = mode === 'technician' ? selectedTechIds : selectedMachineIds;
@@ -330,6 +376,8 @@ export function ComparePage() {
             >
               <option value="overall">{tr('allUtilities')}</option>
               <option value="plant">{tr('plant')}</option>
+              <option value="department">{tr('department')}</option>
+              <option value="machine_type">{tr('machineType')}</option>
               <option value="machine">{tr('machine')}</option>
               <option value="technician">{tr('technician')}</option>
             </select>
@@ -543,35 +591,97 @@ export function ComparePage() {
       {(mode === 'technician' || mode === 'machine') && (
         <>
           <div className="filter-bar">
-            <select
-              className="select"
-              style={{ width: 'auto', minWidth: 120 }}
-              value={entityYear}
-              onChange={(e) => {
-                setEntityYear(e.target.value);
-                if (e.target.value === 'all') setEntityMonth('');
-              }}
-            >
-              <option value="all">{tr('allYears')}</option>
-              {availableYears.map((y) => (
-                <option key={y} value={String(y)}>{y}</option>
-              ))}
-            </select>
-
-            {entityYear !== 'all' && (
-              <select
-                className="select"
-                style={{ width: 'auto', minWidth: 125 }}
-                value={entityMonth}
-                onChange={(e) => setEntityMonth(e.target.value)}
+            <div className="segmented" role="tablist">
+              <button
+                className={entitySubMode === 'yoy' ? 'active' : ''}
+                onClick={() => {
+                  setEntitySubMode('yoy');
+                  setExpandedId(null);
+                }}
               >
-                <option value="">{lang === 'ar' ? 'كل الشهور' : 'All Months'}</option>
-                {monthNames.map((n, idx) => (
-                  <option key={idx + 1} value={String(idx + 1)}>
-                    {idx + 1} - {n}
-                  </option>
-                ))}
-              </select>
+                {lang === 'ar' ? 'سنة بسنة (YoY)' : 'Year vs Year'}
+              </button>
+              <button
+                className={entitySubMode === 'single' ? 'active' : ''}
+                onClick={() => {
+                  setEntitySubMode('single');
+                  setExpandedId(null);
+                }}
+              >
+                {lang === 'ar' ? 'فترة واحدة' : 'Single Period'}
+              </button>
+            </div>
+
+            {entitySubMode === 'yoy' ? (
+              <>
+                <select
+                  className="select"
+                  style={{ width: 'auto', minWidth: 88 }}
+                  value={yearA}
+                  onChange={(e) => setYearA(Number(e.target.value))}
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+                <span className="field-hint" style={{ fontWeight: 700 }}>VS</span>
+                <select
+                  className="select"
+                  style={{ width: 'auto', minWidth: 88 }}
+                  value={yearB}
+                  onChange={(e) => setYearB(Number(e.target.value))}
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto', minWidth: 125 }}
+                  value={entityMonth}
+                  onChange={(e) => setEntityMonth(e.target.value)}
+                >
+                  <option value="">{lang === 'ar' ? 'كل الشهور' : 'All Months'}</option>
+                  {monthNames.map((n, idx) => (
+                    <option key={idx + 1} value={String(idx + 1)}>
+                      {idx + 1} - {n}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <select
+                  className="select"
+                  style={{ width: 'auto', minWidth: 120 }}
+                  value={entityYear}
+                  onChange={(e) => {
+                    setEntityYear(e.target.value);
+                    if (e.target.value === 'all') setEntityMonth('');
+                  }}
+                >
+                  <option value="all">{tr('allYears')}</option>
+                  {availableYears.map((y) => (
+                    <option key={y} value={String(y)}>{y}</option>
+                  ))}
+                </select>
+
+                {entityYear !== 'all' && (
+                  <select
+                    className="select"
+                    style={{ width: 'auto', minWidth: 125 }}
+                    value={entityMonth}
+                    onChange={(e) => setEntityMonth(e.target.value)}
+                  >
+                    <option value="">{lang === 'ar' ? 'كل الشهور' : 'All Months'}</option>
+                    {monthNames.map((n, idx) => (
+                      <option key={idx + 1} value={String(idx + 1)}>
+                        {idx + 1} - {n}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
             )}
 
             {/* Add specific technician / machine to compare */}
@@ -622,7 +732,196 @@ export function ComparePage() {
             </div>
           )}
 
-          {loading || !entityData ? (
+          {entitySubMode === 'yoy' ? (
+            loading || !entityYoyData ? (
+              <div className="card card-body" style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
+                {tr('loading')}
+              </div>
+            ) : entityYoyData.items.length === 0 ? (
+              <div className="card empty-state">
+                <p style={{ margin: 0 }}>{tr('noData')}</p>
+              </div>
+            ) : (
+              <>
+                {/* YoY Entity Charts: Breakdowns & Downtime (Year A vs Year B) */}
+                <div className="charts-grid">
+                  <section className="card">
+                    <div className="card-header">
+                      <h2 className="card-title">
+                        {lang === 'ar'
+                          ? `عدد الأعطال: ${entityYoyData.year_a} مقابل ${entityYoyData.year_b}`
+                          : `Breakdowns: ${entityYoyData.year_a} vs ${entityYoyData.year_b}`}
+                      </h2>
+                    </div>
+                    <div className="card-body" style={{ height: 260 }} dir="ltr">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={entityYoyData.items.map((it) => ({
+                            name: it.group_label.length > 16 ? it.group_label.slice(0, 16) + '…' : it.group_label,
+                            [String(entityYoyData.year_a)]: it.metrics_a.total_count,
+                            [String(entityYoyData.year_b)]: it.metrics_b.total_count,
+                          }))}
+                          margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                          <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                          <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                          <Tooltip />
+                          <Legend />
+                          <Bar dataKey={String(entityYoyData.year_a)} fill="#94A3B8" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                          <Bar dataKey={String(entityYoyData.year_b)} fill="var(--viz-emerald)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <div className="card-header">
+                      <h2 className="card-title">
+                        {lang === 'ar'
+                          ? `مقارنة وقت التوقف (دقيقة): ${entityYoyData.year_a} مقابل ${entityYoyData.year_b}`
+                          : `Total Downtime (min): ${entityYoyData.year_a} vs ${entityYoyData.year_b}`}
+                      </h2>
+                    </div>
+                    <div className="card-body" style={{ height: 260 }} dir="ltr">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={entityYoyData.items.map((it) => ({
+                            name: it.group_label.length > 16 ? it.group_label.slice(0, 16) + '…' : it.group_label,
+                            [String(entityYoyData.year_a)]: it.metrics_a.total_duration,
+                            [String(entityYoyData.year_b)]: it.metrics_b.total_duration,
+                          }))}
+                          margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                          <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                          <YAxis tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Legend />
+                          <Bar dataKey={String(entityYoyData.year_a)} fill="#94A3B8" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                          <Bar dataKey={String(entityYoyData.year_b)} fill="var(--viz-charcoal)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </section>
+                </div>
+
+                {/* YoY Side-by-Side Entity Table + Expandable 12-Month YoY Comparison */}
+                <section className="card">
+                  <div className="card-header">
+                    <h2 className="card-title">
+                      {mode === 'technician' ? tr('perTechnician') : tr('perMachine')} — {entityYoyData.year_a} vs {entityYoyData.year_b}
+                      {entityMonth ? ` (${monthNames[Number(entityMonth) - 1]})` : ''}
+                    </h2>
+                    <span className="field-hint">
+                      {lang === 'ar' ? 'اضغط على أي صف لعرض مقارنة الـ 12 شهراً بين السنتين' : 'Click any row for 12-month Year A vs Year B breakdown'}
+                    </span>
+                  </div>
+
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th className="sticky-col">{mode === 'technician' ? tr('technician') : tr('machine')}</th>
+                          <th className="num-col">{lang === 'ar' ? 'الأعطال' : 'Count'} ({entityYoyData.year_a} → {entityYoyData.year_b})</th>
+                          <th className="num-col">Δ {lang === 'ar' ? 'العدد' : 'Count'}</th>
+                          <th className="num-col">{lang === 'ar' ? 'التوقف (د)' : 'Downtime'} ({entityYoyData.year_a} → {entityYoyData.year_b})</th>
+                          <th className="num-col">Δ {lang === 'ar' ? 'التوقف' : 'Time'}</th>
+                          <th className="num-col">MTTR ({entityYoyData.year_a} → {entityYoyData.year_b})</th>
+                          <th className="num-col">Major ({entityYoyData.year_a} / {entityYoyData.year_b})</th>
+                          <th className="num-col"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {entityYoyData.items.map((item) => {
+                          const isOpen = expandedId === item.group_id;
+                          const dCnt = formatDelta(item.metrics_a.total_count, item.metrics_b.total_count, true);
+                          const dDur = formatDelta(item.metrics_a.total_duration, item.metrics_b.total_duration, true);
+                          return (
+                            <React.Fragment key={item.group_id}>
+                              <tr
+                                className="clickable"
+                                onClick={() => setExpandedId(isOpen ? null : item.group_id)}
+                              >
+                                <td className="sticky-col" style={{ fontWeight: 700 }} dir="auto">
+                                  {item.group_label}
+                                </td>
+                                <td className="num-col num">
+                                  {formatNumber(item.metrics_a.total_count)} → <strong>{formatNumber(item.metrics_b.total_count)}</strong>
+                                </td>
+                                <td className="num-col num">
+                                  <span style={{ fontWeight: 600, color: dCnt.tone === 'good' ? '#16A34A' : dCnt.tone === 'bad' ? '#E11D48' : 'var(--text-muted)' }}>
+                                    {dCnt.text}
+                                  </span>
+                                </td>
+                                <td className="num-col num">
+                                  {formatNumber(item.metrics_a.total_duration)} → <strong>{formatNumber(item.metrics_b.total_duration)}</strong>
+                                </td>
+                                <td className="num-col num">
+                                  <span style={{ fontWeight: 600, color: dDur.tone === 'good' ? '#16A34A' : dDur.tone === 'bad' ? '#E11D48' : 'var(--text-muted)' }}>
+                                    {dDur.text}
+                                  </span>
+                                </td>
+                                <td className="num-col num">
+                                  {item.metrics_a.mttr.minor_only != null ? `${item.metrics_a.mttr.minor_only.toFixed(1)}` : '–'} →{' '}
+                                  <strong>{item.metrics_b.mttr.minor_only != null ? `${item.metrics_b.mttr.minor_only.toFixed(1)}` : '–'}</strong>
+                                </td>
+                                <td className="num-col num">
+                                  <span style={{ color: '#E11D48', fontWeight: 600 }}>{item.metrics_a.major.count}</span>
+                                  {' / '}
+                                  <span style={{ color: '#E11D48', fontWeight: 700 }}>{item.metrics_b.major.count}</span>
+                                </td>
+                                <td className="num-col">
+                                  {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                                </td>
+                              </tr>
+                              {isOpen && (
+                                <tr>
+                                  <td colSpan={8} style={{ background: 'var(--bg-subtle)', padding: 14 }}>
+                                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
+                                      {item.group_label} — {lang === 'ar' ? `التوزيع الشهري (${entityYoyData.year_a} مقابل ${entityYoyData.year_b})` : `Monthly Comparison (${entityYoyData.year_a} vs ${entityYoyData.year_b})`}
+                                    </div>
+                                    <div className="table-wrap">
+                                      <table className="data-table" style={{ fontSize: 12 }}>
+                                        <thead>
+                                          <tr>
+                                            <th>{lang === 'ar' ? 'الشهر' : 'Month'}</th>
+                                            <th className="num-col">{entityYoyData.year_a} (#)</th>
+                                            <th className="num-col">{entityYoyData.year_b} (#)</th>
+                                            <th className="num-col">{entityYoyData.year_a} (min)</th>
+                                            <th className="num-col">{entityYoyData.year_b} (min)</th>
+                                            <th className="num-col">MTTR {entityYoyData.year_a}</th>
+                                            <th className="num-col">MTTR {entityYoyData.year_b}</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {item.monthly_series.map((ms) => (
+                                            <tr key={ms.month}>
+                                              <td>{lang === 'ar' ? ms.month_name_ar : ENGLISH_MONTHS[ms.month - 1]}</td>
+                                              <td className="num-col num">{ms.a_count}</td>
+                                              <td className="num-col num" style={{ fontWeight: 700 }}>{ms.b_count}</td>
+                                              <td className="num-col num">{formatNumber(ms.a_repair)}</td>
+                                              <td className="num-col num" style={{ fontWeight: 700 }}>{formatNumber(ms.b_repair)}</td>
+                                              <td className="num-col num">{ms.a_mttr != null ? ms.a_mttr.toFixed(1) : '–'}</td>
+                                              <td className="num-col num">{ms.b_mttr != null ? ms.b_mttr.toFixed(1) : '–'}</td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
+            )
+          ) : loading || !entityData ? (
             <div className="card card-body" style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
               {tr('loading')}
             </div>

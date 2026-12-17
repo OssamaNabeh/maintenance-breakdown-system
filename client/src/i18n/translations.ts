@@ -33,6 +33,7 @@ export const ENGLISH_MONTHS = [
 const dict = {
   ar: {
     appName: 'إدارة وتحليل الأعطال',
+    navDashboard: 'لوحة القيادة',
     navAnalysis: 'التحليل',
     navCompare: 'مقارنة',
     navDuplicates: 'المتكررة',
@@ -133,6 +134,7 @@ const dict = {
     navAnalysis: 'Analysis',
     navCompare: 'Compare',
     navDuplicates: 'Duplicates',
+    navDashboard: 'Dashboard',
     navBreakdowns: 'Breakdowns',
     navMachines: 'Machines',
     navTechnicians: 'Technicians',

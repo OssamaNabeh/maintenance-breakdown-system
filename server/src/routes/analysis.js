@@ -608,20 +608,144 @@ export function createAnalysisRouter(db) {
         });
       }
 
-      // Per Technician or Per Machine comparison
+      // Per Technician / Machine / Plant / Department / Machine Type comparison
       const cfg = GROUP_CONFIG[mode];
       if (!cfg) {
         return res.status(422).json({ error: { code: 'VALIDATION_FAILED', message: 'Invalid compare mode.' } });
       }
 
-      const yearParam = String(req.query.year || 'all');
-      const monthParam = req.query.month ? Number(req.query.month) : null;
-      const period = await getAvailabilityForPeriod(yearParam, monthParam);
-
       const rawIds = String(req.query.ids || '')
         .split(',')
         .map((x) => Number(x.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
+
+      // NEW: Year-over-Year (Year A vs Year B) side-by-side comparison for multiple entities (e.g. Technicians or Machines across 2025 vs 2026)
+      if (req.query.year_a && req.query.year_b) {
+        const yearA = Number(req.query.year_a);
+        const yearB = Number(req.query.year_b);
+        const monthParam = req.query.month ? Number(req.query.month) : null;
+        const [periodA, periodB] = await Promise.all([
+          getAvailabilityForPeriod(yearA, monthParam),
+          getAvailabilityForPeriod(yearB, monthParam),
+        ]);
+
+        const [recsA, recsB, fullRecsA, fullRecsB] = await Promise.all([
+          db.all(
+            `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+            [periodA.from, periodA.to]
+          ),
+          db.all(
+            `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+            [periodB.from, periodB.to]
+          ),
+          monthParam
+            ? db.all(
+                `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+                [`${yearA}-01-01`, `${yearA}-12-31`]
+              )
+            : Promise.resolve(null),
+          monthParam
+            ? db.all(
+                `SELECT * FROM breakdowns WHERE status = 'active' AND breakdown_date >= ? AND breakdown_date <= ?`,
+                [`${yearB}-01-01`, `${yearB}-12-31`]
+              )
+            : Promise.resolve(null),
+        ]);
+
+        const allYearA = fullRecsA || recsA;
+        const allYearB = fullRecsB || recsB;
+
+        let entities;
+        if (rawIds.length > 0) {
+          const placeholders = rawIds.map(() => '?').join(',');
+          entities = await db.all(`SELECT id, name, is_active FROM ${cfg.table} WHERE id IN (${placeholders})`, rawIds);
+        } else {
+          const counts = new Map();
+          for (const r of [...recsA, ...recsB]) {
+            const id = Number(r[cfg.fk]);
+            counts.set(id, (counts.get(id) || 0) + 1);
+          }
+          const topIds = Array.from(counts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([id]) => id);
+          if (topIds.length > 0) {
+            const ph = topIds.map(() => '?').join(',');
+            entities = await db.all(`SELECT id, name, is_active FROM ${cfg.table} WHERE id IN (${ph})`, topIds);
+            entities.sort((a, b) => (counts.get(Number(b.id)) || 0) - (counts.get(Number(a.id)) || 0));
+          } else {
+            entities = [];
+          }
+        }
+
+        let blockMinorA = 0;
+        for (const r of recsA) {
+          if (classifyBreakdown(Number(r.duration_minutes), settings) === 'Minor') blockMinorA += Number(r.duration_minutes);
+        }
+        let blockMinorB = 0;
+        for (const r of recsB) {
+          if (classifyBreakdown(Number(r.duration_minutes), settings) === 'Minor') blockMinorB += Number(r.duration_minutes);
+        }
+
+        const items = entities.map((e) => {
+          const eRecsA = recsA.filter((r) => Number(r[cfg.fk]) === Number(e.id));
+          const eRecsB = recsB.filter((r) => Number(r[cfg.fk]) === Number(e.id));
+          const eFullA = allYearA.filter((r) => Number(r[cfg.fk]) === Number(e.id));
+          const eFullB = allYearB.filter((r) => Number(r[cfg.fk]) === Number(e.id));
+
+          const metricsA = computeMetrics(e.id, e.name, eRecsA, periodA.available_minutes, blockMinorA, settings, Boolean(e.is_active));
+          const metricsB = computeMetrics(e.id, e.name, eRecsB, periodB.available_minutes, blockMinorB, settings, Boolean(e.is_active));
+
+          const monthlySeries = [];
+          for (let m = 1; m <= 12; m++) {
+            const mm = String(m).padStart(2, '0');
+            const avA = daysOff.forMonth(yearA, m, settings.hours_per_day);
+            const avB = daysOff.forMonth(yearB, m, settings.hours_per_day);
+            const mA = computeMetrics(m, ARABIC_MONTHS[m - 1], eFullA.filter((r) => String(r.breakdown_date).startsWith(`${yearA}-${mm}`)), avA.available_minutes, null, settings);
+            const mB = computeMetrics(m, ARABIC_MONTHS[m - 1], eFullB.filter((r) => String(r.breakdown_date).startsWith(`${yearB}-${mm}`)), avB.available_minutes, null, settings);
+            monthlySeries.push({
+              month: m,
+              month_name_ar: ARABIC_MONTHS[m - 1],
+              a_count: mA.total_count,
+              b_count: mB.total_count,
+              a_major: mA.major.count,
+              b_major: mB.major.count,
+              a_minor: mA.minor.count,
+              b_minor: mB.minor.count,
+              a_repair: mA.repair_time.minor_only,
+              b_repair: mB.repair_time.minor_only,
+              a_mttr: mA.mttr.minor_only,
+              b_mttr: mB.mttr.minor_only,
+              a_mtbf: mA.mtbf.minor_only,
+              b_mtbf: mB.mtbf.minor_only,
+            });
+          }
+
+          return {
+            group_id: Number(e.id),
+            group_label: e.name,
+            is_active: Boolean(e.is_active),
+            metrics_a: metricsA,
+            metrics_b: metricsB,
+            monthly_series: monthlySeries,
+          };
+        });
+
+        return res.json({
+          mode,
+          yoy: true,
+          year_a: yearA,
+          year_b: yearB,
+          month: monthParam,
+          period_a: periodA,
+          period_b: periodB,
+          items,
+        });
+      }
+
+      const yearParam = String(req.query.year || 'all');
+      const monthParam = req.query.month ? Number(req.query.month) : null;
+      const period = await getAvailabilityForPeriod(yearParam, monthParam);
 
       let entities;
       let allPeriodRecs;
@@ -727,6 +851,311 @@ export function createAnalysisRouter(db) {
         month: monthParam,
         period,
         items,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Executive Maintenance Dashboard — single fast aggregated endpoint
+  router.get('/dashboard', async (req, res, next) => {
+    try {
+      const yearParam = String(req.query.year || 'latest').trim().toLowerCase();
+      const plantId = req.query.plant_id ? Number(req.query.plant_id) : null;
+      const deptId = req.query.department_id ? Number(req.query.department_id) : null;
+
+      const [settings, daysOff, plants, departments, machineTypes, technicians, dupNotesRows, allActive] = await Promise.all([
+        getSettings(db),
+        createDaysOffLookup(db),
+        db.all('SELECT id, name, is_active FROM plants ORDER BY id'),
+        db.all('SELECT id, name, is_active FROM departments ORDER BY id'),
+        db.all('SELECT id, name, is_active FROM machine_types ORDER BY id'),
+        db.all('SELECT id, name, is_active FROM technicians ORDER BY id'),
+        db.all('SELECT unique_key, root_cause_action_plan FROM duplicate_notes'),
+        db.all(
+          `SELECT b.id, b.machine_id, b.machine_name, b.plant_id, b.department_id, b.machine_type_id,
+                  b.technician_id, b.breakdown_date, b.duration_minutes, b.description, b.solution,
+                  b.production_effect, b.production_effect_minutes, b.unique_key
+           FROM breakdowns b
+           WHERE b.status = 'active'`
+        ),
+      ]);
+
+      const plantNameById = new Map(plants.map((p) => [Number(p.id), p.name]));
+      const typeNameById = new Map(machineTypes.map((mt) => [Number(mt.id), mt.name]));
+      const techNameById = new Map(technicians.map((t) => [Number(t.id), t.name]));
+      const notesMap = new Map(
+        dupNotesRows
+          .filter((n) => n.root_cause_action_plan && String(n.root_cause_action_plan).trim())
+          .map((n) => [n.unique_key, String(n.root_cause_action_plan).trim()])
+      );
+
+      // Apply optional Plant & Department scope filters
+      const scopedAll = allActive.filter((r) => {
+        if (plantId && Number(r.plant_id) !== plantId) return false;
+        if (deptId && Number(r.department_id) !== deptId) return false;
+        return true;
+      });
+
+      const yearsPresent = Array.from(
+        new Set(allActive.map((r) => Number(String(r.breakdown_date).slice(0, 4))).filter(Boolean))
+      ).sort((a, b) => a - b);
+
+      const isAllYears = yearParam === 'all';
+      const selectedYear = isAllYears
+        ? null
+        : yearParam === 'latest' || Number.isNaN(Number(yearParam))
+          ? yearsPresent[yearsPresent.length - 1] || new Date().getFullYear()
+          : Number(yearParam);
+
+      const today = getTodayDateString();
+      const hrs = settings.hours_per_day;
+
+      function calcPeriodAvail(y) {
+        if (y === null) {
+          let cal = 0;
+          let off = 0;
+          const yrs = yearsPresent.length ? yearsPresent : [new Date().getFullYear()];
+          for (const yr of yrs) {
+            const r = getUpToDateRange(yr, today);
+            const a = daysOff.forUpToDate(yr, r.from, r.to, hrs);
+            cal += a.calendar_days;
+            off += a.days_off;
+          }
+          const wd = Math.max(0, cal - off);
+          return { working_days: wd, available_minutes: Math.round(wd * hrs * 60) };
+        }
+        const r = getUpToDateRange(y, today);
+        return daysOff.forUpToDate(y, r.from, r.to, hrs);
+      }
+
+      const periodRecs = isAllYears
+        ? scopedAll
+        : scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${selectedYear}-`));
+      const currAvail = calcPeriodAvail(selectedYear);
+
+      function summarizeKpis(recs, availMin) {
+        const m = computeMetrics(null, 'overall', recs, availMin, null, settings);
+        let prodLossMin = 0;
+        let pendingSolutions = 0;
+        for (const r of recs) {
+          if (r.production_effect) {
+            prodLossMin += Number(r.production_effect_minutes) || Number(r.duration_minutes) || 0;
+          }
+          if (!r.solution || !String(r.solution).trim()) pendingSolutions++;
+        }
+        const availabilityPct =
+          availMin > 0 ? Math.max(0, Math.min(100, Number((((availMin - m.total_duration) / availMin) * 100).toFixed(2)))) : 100;
+        return {
+          availability_pct: availabilityPct,
+          total_count: m.total_count,
+          total_duration: m.total_duration,
+          major_count: m.major.count,
+          major_duration: m.major.duration,
+          minor_count: m.minor.count,
+          minor_duration: m.minor.duration,
+          mttr_minor: m.mttr.minor_only,
+          mtbf_minor: m.mtbf.minor_only,
+          production_loss_count: m.production_effect.count,
+          production_loss_minutes: prodLossMin,
+          pending_solutions: pendingSolutions,
+        };
+      }
+
+      const kpis = summarizeKpis(periodRecs, currAvail.available_minutes);
+      let prevYear = null;
+      let prevKpis = null;
+      if (!isAllYears && selectedYear && yearsPresent.includes(selectedYear - 1)) {
+        prevYear = selectedYear - 1;
+        const prevRecs = scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${prevYear}-`));
+        const prevAvail = calcPeriodAvail(prevYear);
+        prevKpis = summarizeKpis(prevRecs, prevAvail.available_minutes);
+      }
+
+      // 1. Multi-year monthly overlay (up to last 4 years present)
+      const overlayYears = yearsPresent.slice(-4);
+      const multiYearTrend = [];
+      for (let m = 1; m <= 12; m++) {
+        const mm = String(m).padStart(2, '0');
+        const row = { month: m, month_name_ar: ARABIC_MONTHS[m - 1] };
+        for (const y of overlayYears) {
+          const mRecs = scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${y}-${mm}`));
+          const mAvail = daysOff.forMonth(y, m, hrs);
+          const met = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecs, mAvail.available_minutes, null, settings);
+          row[`count_${y}`] = met.total_count;
+          row[`downtime_${y}`] = met.total_duration;
+          row[`mttr_${y}`] = met.mttr.minor_only;
+          row[`mtbf_${y}`] = met.mtbf.minor_only;
+        }
+        multiYearTrend.push(row);
+      }
+
+      // 2. Top 10 Bad Actors (Pareto 80/20 by total downtime)
+      const machMap = new Map();
+      let grandDowntime = 0;
+      for (const r of periodRecs) {
+        const dur = Number(r.duration_minutes) || 0;
+        grandDowntime += dur;
+        const mid = Number(r.machine_id);
+        let entry = machMap.get(mid);
+        if (!entry) {
+          entry = {
+            machine_id: mid,
+            machine_name: r.machine_name,
+            plant_name: plantNameById.get(Number(r.plant_id)) || '',
+            machine_type_name: typeNameById.get(Number(r.machine_type_id)) || '',
+            count: 0,
+            major_count: 0,
+            minor_count: 0,
+            total_duration: 0,
+          };
+          machMap.set(mid, entry);
+        }
+        entry.count++;
+        entry.total_duration += dur;
+        if (classifyBreakdown(dur, settings) === 'Major') entry.major_count++;
+        else entry.minor_count++;
+      }
+      const sortedMachines = Array.from(machMap.values()).sort((a, b) => b.total_duration - a.total_duration || b.count - a.count);
+      let runningDur = 0;
+      const paretoMachines = sortedMachines.slice(0, 10).map((item) => {
+        runningDur += item.total_duration;
+        return {
+          ...item,
+          share_pct: grandDowntime > 0 ? Number(((item.total_duration / grandDowntime) * 100).toFixed(1)) : 0,
+          cumulative_pct: grandDowntime > 0 ? Number(((runningDur / grandDowntime) * 100).toFixed(1)) : 0,
+        };
+      });
+
+      // 3. Breakdown Heatmap: Months x Plants AND Months x Top 6 Machine Types
+      function buildHeatmap(entitiesList, fk) {
+        let maxCount = 0;
+        let maxDuration = 0;
+        const rowsOut = entitiesList.map((ent) => {
+          const cells = [];
+          let rowTotalCount = 0;
+          let rowTotalDur = 0;
+          for (let m = 1; m <= 12; m++) {
+            const mm = String(m).padStart(2, '0');
+            let c = 0;
+            let d = 0;
+            for (const r of periodRecs) {
+              if (Number(r[fk]) === Number(ent.id) && String(r.breakdown_date).slice(5, 7) === mm) {
+                c++;
+                d += Number(r.duration_minutes) || 0;
+              }
+            }
+            if (c > maxCount) maxCount = c;
+            if (d > maxDuration) maxDuration = d;
+            rowTotalCount += c;
+            rowTotalDur += d;
+            cells.push({ month: m, count: c, duration: d });
+          }
+          return { id: Number(ent.id), name: ent.name, total_count: rowTotalCount, total_duration: rowTotalDur, cells };
+        });
+        return { max_count: maxCount, max_duration: maxDuration, rows: rowsOut.filter((r) => r.total_count > 0) };
+      }
+
+      const typeCounts = new Map();
+      for (const r of periodRecs) {
+        const tid = Number(r.machine_type_id);
+        typeCounts.set(tid, (typeCounts.get(tid) || 0) + 1);
+      }
+      const topTypes = machineTypes
+        .filter((mt) => typeCounts.has(Number(mt.id)))
+        .sort((a, b) => (typeCounts.get(Number(b.id)) || 0) - (typeCounts.get(Number(a.id)) || 0))
+        .slice(0, 8);
+
+      const heatmap = {
+        by_plant: buildHeatmap(plants, 'plant_id'),
+        by_machine_type: buildHeatmap(topTypes, 'machine_type_id'),
+      };
+
+      // 4. Plant Performance Breakdown
+      const plantBreakdown = plants
+        .map((p) => {
+          const pRecs = periodRecs.filter((r) => Number(r.plant_id) === Number(p.id));
+          if (pRecs.length === 0) return null;
+          const m = computeMetrics(p.id, p.name, pRecs, currAvail.available_minutes, null, settings, Boolean(p.is_active));
+          return {
+            id: Number(p.id),
+            name: p.name,
+            total_count: m.total_count,
+            total_duration: m.total_duration,
+            major_count: m.major.count,
+            minor_count: m.minor.count,
+            prod_effect_count: m.production_effect.count,
+            mttr: m.mttr.minor_only,
+            mtbf: m.mtbf.minor_only,
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.total_duration - a.total_duration);
+
+      // 5. Top Technicians Leaderboard (top 8 by resolved breakdown count)
+      const techMap = new Map();
+      for (const r of periodRecs) {
+        const tid = Number(r.technician_id);
+        if (!techMap.has(tid)) techMap.set(tid, []);
+        techMap.get(tid).push(r);
+      }
+      const topTechnicians = Array.from(techMap.entries())
+        .map(([tid, recs]) => {
+          const m = computeMetrics(tid, techNameById.get(tid) || '—', recs, currAvail.available_minutes, null, settings);
+          return {
+            id: tid,
+            name: techNameById.get(tid) || '—',
+            total_count: m.total_count,
+            major_count: m.major.count,
+            minor_count: m.minor.count,
+            total_duration: m.total_duration,
+            mttr: m.mttr.minor_only,
+          };
+        })
+        .sort((a, b) => b.total_count - a.total_count || b.total_duration - a.total_duration)
+        .slice(0, 8);
+
+      // 6. Top Recurring Faults Watchlist (prioritize faults missing a Root Cause & Action Plan)
+      const dupMap = new Map();
+      for (const r of periodRecs) {
+        let entry = dupMap.get(r.unique_key);
+        if (!entry) {
+          entry = {
+            unique_key: r.unique_key,
+            machine_name: r.machine_name,
+            plant_name: plantNameById.get(Number(r.plant_id)) || '',
+            sample_description: r.description,
+            occurrences: 0,
+            total_duration: 0,
+            has_plan: notesMap.has(r.unique_key),
+            plan: notesMap.get(r.unique_key) || '',
+          };
+          dupMap.set(r.unique_key, entry);
+        }
+        entry.occurrences++;
+        entry.total_duration += Number(r.duration_minutes) || 0;
+      }
+      const recurringWatchlist = Array.from(dupMap.values())
+        .filter((d) => d.occurrences > 1)
+        .sort((a, b) => Number(a.has_plan) - Number(b.has_plan) || b.occurrences - a.occurrences || b.total_duration - a.total_duration)
+        .slice(0, 7);
+
+      res.json({
+        year: isAllYears ? 'all' : selectedYear,
+        prev_year: prevYear,
+        available_years: yearsPresent,
+        overlay_years: overlayYears,
+        filters: { plant_id: plantId, department_id: deptId },
+        plants,
+        departments,
+        kpis,
+        prev_kpis: prevKpis,
+        multi_year_trend: multiYearTrend,
+        pareto_machines: paretoMachines,
+        heatmap,
+        plant_breakdown: plantBreakdown,
+        top_technicians: topTechnicians,
+        recurring_watchlist: recurringWatchlist,
       });
     } catch (err) {
       next(err);

@@ -7,6 +7,7 @@ import { LoginPage } from './pages/LoginPage';
 
 // PERFORMANCE: every page is code-split into its own small JS file and downloaded
 // only when the user opens it (instead of one huge bundle on first load).
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const AnalysisPage = lazy(() => import('./pages/AnalysisPage').then((m) => ({ default: m.AnalysisPage })));
 const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
 const BreakdownsPage = lazy(() => import('./pages/BreakdownsPage').then((m) => ({ default: m.BreakdownsPage })));
@@ -46,7 +47,8 @@ function AppRoutes() {
       <AppShell>
         <Suspense fallback={<PageLoader />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/analysis/up-to-date" replace />} />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/analysis/up-to-date" element={<AnalysisPage initialMode="up-to-date" />} />
           <Route path="/analysis/monthly" element={<AnalysisPage initialMode="monthly" />} />
           <Route path="/analysis/trends" element={<AnalysisPage initialMode="trends" />} />
@@ -59,7 +61,7 @@ function AppRoutes() {
           <Route path="/days-off" element={<DaysOffPage />} />
           <Route path="/activity" element={<ActivityPage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/analysis/up-to-date" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
         </Suspense>
       </AppShell>
