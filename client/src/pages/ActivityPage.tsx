@@ -431,7 +431,7 @@ export function ActivityPage() {
           </div>
         ) : (
           <>
-            <div className="table-wrap desktop-table">
+            <div className="table-wrap desktop-table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>

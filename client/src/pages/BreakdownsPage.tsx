@@ -90,9 +90,11 @@ export function BreakdownsPage() {
       const machineId = searchParams.get('machine_id');
       const techId = searchParams.get('technician_id');
       const deptId = searchParams.get('department_id');
+      const prodEffect = searchParams.get('production_effect');
       if (machineId) params.set('machine_id', machineId);
       if (techId) params.set('technician_id', techId);
       if (deptId) params.set('department_id', deptId);
+      if (prodEffect === 'true' || prodEffect === 'false') params.set('production_effect', prodEffect);
       params.set('page', String(page));
       params.set('limit', '25');
 

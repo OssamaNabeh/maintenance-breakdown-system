@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Calendar, Download, Eye, EyeOff, Plus, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Calendar, Download, Eye, EyeOff, Plus, Search } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -98,6 +98,59 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
   const [viewMode, setViewMode] = useState<'summary' | 'full'>('summary');
   const [hideEmpty, setHideEmpty] = useState<boolean>(true);
   const [searchText, setSearchText] = useState<string>('');
+  type SortKey =
+    | 'name'
+    | 'repair'
+    | 'repair_share'
+    | 'mttr'
+    | 'mtbf'
+    | 'major_dur'
+    | 'major_cnt'
+    | 'major_share'
+    | 'minor_dur'
+    | 'minor_cnt'
+    | 'minor_share'
+    | 'prod_dur'
+    | 'prod_cnt'
+    | 'prod_share'
+    | 'noeff_dur'
+    | 'noeff_cnt'
+    | 'noeff_share';
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey !== key) {
+      setSortKey(key);
+      setSortDir('desc');
+    } else if (sortDir === 'desc') {
+      setSortDir('asc');
+    } else {
+      setSortKey(null);
+    }
+  };
+
+  const getSortValue = (row: MeasureRow, key: SortKey): string | number | null => {
+    switch (key) {
+      case 'name': return row.group_label;
+      case 'repair': return row.repair_time.minor_only;
+      case 'repair_share': return row.repair_time.share;
+      case 'mttr': return row.mttr.minor_only;
+      case 'mtbf': return row.mtbf.minor_only;
+      case 'major_dur': return row.major.duration;
+      case 'major_cnt': return row.major.count;
+      case 'major_share': return row.major.share;
+      case 'minor_dur': return row.minor.duration;
+      case 'minor_cnt': return row.minor.count;
+      case 'minor_share': return row.minor.share;
+      case 'prod_dur': return row.production_effect.duration;
+      case 'prod_cnt': return row.production_effect.count;
+      case 'prod_share': return row.production_effect.share;
+      case 'noeff_dur': return row.no_production_effect.duration;
+      case 'noeff_cnt': return row.no_production_effect.count;
+      case 'noeff_share': return row.no_production_effect.share;
+    }
+  };
 
   const [data, setData] = useState<AnalysisResponse | null>(null);
   const [trendData, setTrendData] = useState<TrendResponse | null>(null);
@@ -164,7 +217,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
   const filteredRows = useMemo(() => {
     if (!data) return [];
-    let rows = data.rows;
+    let rows = [...data.rows];
     if (hideEmpty) {
       rows = rows.filter((r) => r.total_count > 0);
     }
@@ -172,8 +225,26 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
       const q = searchText.trim().toLowerCase();
       rows = rows.filter((r) => r.group_label.toLowerCase().includes(q));
     }
+    if (sortKey) {
+      rows.sort((a, b) => {
+        const va = getSortValue(a, sortKey);
+        const vb = getSortValue(b, sortKey);
+        const aEmpty = va === null || va === undefined || (typeof va === 'number' && Number.isNaN(va));
+        const bEmpty = vb === null || vb === undefined || (typeof vb === 'number' && Number.isNaN(vb));
+        if (aEmpty && bEmpty) return 0;
+        if (aEmpty) return 1;
+        if (bEmpty) return -1;
+        let cmp = 0;
+        if (typeof va === 'string' && typeof vb === 'string') {
+          cmp = va.localeCompare(vb, lang === 'ar' ? 'ar' : 'en');
+        } else {
+          cmp = Number(va) - Number(vb);
+        }
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+    }
     return rows;
-  }, [data, hideEmpty, searchText]);
+  }, [data, hideEmpty, searchText, sortKey, sortDir, lang]);
 
   const topCategories = useMemo(() => {
     if (!data) return [];
@@ -538,7 +609,7 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
           {/* COLUMN 2: Full-Height Analytical Table Panel (like Sypher's "Invoices") */}
           <section className="card">
             <div className="card-header-borderless">
-              <h2 className="card-title">{lang === 'ar' ? 'تحليل المجموعات' : 'Breakdown Breakdowns'}</h2>
+              <h2 className="card-title">{lang === 'ar' ? 'تحليل المجموعات' : 'Breakdown Analysis'}</h2>
               <div className="segmented">
                 <button className={viewMode === 'summary' ? 'active' : ''} onClick={() => setViewMode('summary')}>
                   {tr('summaryView')}
@@ -614,11 +685,11 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                 ))}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <div style={{ position: 'relative' }}>
                   <input
                     className="input"
-                    style={{ minHeight: 30, height: 30, width: 150, paddingInlineStart: 28, fontSize: 12.5 }}
+                    style={{ minHeight: 30, height: 30, width: 140, paddingInlineStart: 28, fontSize: 12.5 }}
                     placeholder={tr('search')}
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
@@ -635,6 +706,46 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                     }}
                   />
                 </div>
+                <select
+                  className="select"
+                  style={{ minHeight: 30, height: 30, width: 'auto', minWidth: 118, fontSize: 12, paddingBlock: 0 }}
+                  value={sortKey || ''}
+                  onChange={(e) => {
+                    const v = e.target.value as SortKey | '';
+                    if (!v) setSortKey(null);
+                    else {
+                      setSortKey(v);
+                      setSortDir('desc');
+                    }
+                  }}
+                  aria-label={lang === 'ar' ? 'ترتيب حسب' : 'Sort by'}
+                >
+                  <option value="">{lang === 'ar' ? 'ترتيب افتراضي' : 'Default order'}</option>
+                  <option value="repair">{tr('repairTime')}</option>
+                  <option value="mttr">MTTR</option>
+                  <option value="mtbf">MTBF</option>
+                  <option value="major_cnt">Major</option>
+                  <option value="prod_cnt">{tr('prodEffectYes')}</option>
+                  <option value="name">{lang === 'ar' ? 'الاسم' : 'Name'}</option>
+                </select>
+                {sortKey && (
+                  <button
+                    className="icon-btn"
+                    style={{ width: 30, height: 30 }}
+                    onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                    title={
+                      sortDir === 'desc'
+                        ? lang === 'ar'
+                          ? 'من الأكبر للأصغر (اضغط للعكس)'
+                          : 'Largest to smallest (click to flip)'
+                        : lang === 'ar'
+                          ? 'من الأصغر للأكبر (اضغط للعكس)'
+                          : 'Smallest to largest (click to flip)'
+                    }
+                  >
+                    {sortDir === 'desc' ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
+                  </button>
+                )}
                 <button
                   className="icon-btn"
                   style={{ width: 30, height: 30 }}
@@ -648,18 +759,49 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
 
             {/* Desktop Clean Table */}
             <div className="table-wrap desktop-table-wrap">
-              {viewMode === 'summary' ? (
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th className="sticky-col">{tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}</th>
-                      <th className="num-col">{tr('repairTime')}</th>
-                      <th className="num-col">MTTR</th>
-                      <th className="num-col">MTBF</th>
-                      <th className="num-col">Major</th>
-                      <th className="num-col">{tr('prodEffectYes')}</th>
-                    </tr>
-                  </thead>
+              {(() => {
+                const renderSortTh = (colKey: SortKey, label: string, className = 'num-col') => {
+                  const active = sortKey === colKey;
+                  return (
+                    <th
+                      className={className}
+                      onClick={() => toggleSort(colKey)}
+                      style={{
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                        whiteSpace: 'nowrap',
+                        color: active ? 'var(--text)' : undefined,
+                      }}
+                      title={lang === 'ar' ? 'اضغط للترتيب تصاعدياً أو تنازلياً' : 'Click to sort ascending or descending'}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>{label}</span>
+                        {active ? (
+                          sortDir === 'desc' ? (
+                            <ArrowDown size={12} />
+                          ) : (
+                            <ArrowUp size={12} />
+                          )
+                        ) : (
+                          <ArrowUpDown size={11} style={{ opacity: 0.4 }} />
+                        )}
+                      </span>
+                    </th>
+                  );
+                };
+
+                return viewMode === 'summary' ? (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        {renderSortTh('name', tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant'), 'sticky-col')}
+                        {renderSortTh('repair', tr('repairTime'))}
+                        {renderSortTh('mttr', 'MTTR')}
+                        {renderSortTh('mtbf', 'MTBF')}
+                        {renderSortTh('major_cnt', 'Major')}
+                        {renderSortTh('prod_cnt', tr('prodEffectYes'))}
+                      </tr>
+                    </thead>
                   <tbody>
                     {filteredRows.map((row) => (
                       <tr key={row.group_id ?? 'overall'} className="clickable" onClick={() => handleRowClick(row)}>
@@ -706,23 +848,23 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th className="sticky-col">{tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant')}</th>
-                      <th className="num-col">Repair</th>
-                      <th className="num-col">%</th>
-                      <th className="num-col">MTTR</th>
-                      <th className="num-col">MTBF</th>
-                      <th className="num-col">Maj Dur</th>
-                      <th className="num-col">Maj #</th>
-                      <th className="num-col">Maj %</th>
-                      <th className="num-col">Min Dur</th>
-                      <th className="num-col">Min #</th>
-                      <th className="num-col">Min %</th>
-                      <th className="num-col">Prod Dur</th>
-                      <th className="num-col">Prod #</th>
-                      <th className="num-col">Prod %</th>
-                      <th className="num-col">NoEff Dur</th>
-                      <th className="num-col">NoEff #</th>
-                      <th className="num-col">NoEff %</th>
+                      {renderSortTh('name', tr(GROUPS.find((g) => g.key === groupBy)?.labelKey || 'plant'), 'sticky-col')}
+                      {renderSortTh('repair', 'Repair')}
+                      {renderSortTh('repair_share', '%')}
+                      {renderSortTh('mttr', 'MTTR')}
+                      {renderSortTh('mtbf', 'MTBF')}
+                      {renderSortTh('major_dur', 'Maj Dur')}
+                      {renderSortTh('major_cnt', 'Maj #')}
+                      {renderSortTh('major_share', 'Maj %')}
+                      {renderSortTh('minor_dur', 'Min Dur')}
+                      {renderSortTh('minor_cnt', 'Min #')}
+                      {renderSortTh('minor_share', 'Min %')}
+                      {renderSortTh('prod_dur', 'Prod Dur')}
+                      {renderSortTh('prod_cnt', 'Prod #')}
+                      {renderSortTh('prod_share', 'Prod %')}
+                      {renderSortTh('noeff_dur', 'NoEff Dur')}
+                      {renderSortTh('noeff_cnt', 'NoEff #')}
+                      {renderSortTh('noeff_share', 'NoEff %')}
                     </tr>
                   </thead>
                   <tbody>
@@ -749,7 +891,8 @@ export function AnalysisPage({ initialMode }: { initialMode: 'up-to-date' | 'mon
                     ))}
                   </tbody>
                 </table>
-              )}
+                );
+              })()}
             </div>
 
             {/* Mobile Cards */}

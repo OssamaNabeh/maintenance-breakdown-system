@@ -205,6 +205,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
         <div className="mobile-bottom-nav-inner">
+          <NavLink to="/dashboard" className={({ isActive }) => `mobile-nav-btn ${isActive ? 'active' : ''}`}>
+            <Gauge size={20} />
+            <span>{tr('navDashboard')}</span>
+          </NavLink>
           <NavLink to="/analysis/up-to-date" className={`mobile-nav-btn ${isAnalysisRoute ? 'active' : ''}`}>
             <BarChart3 size={20} />
             <span>{tr('navAnalysis')}</span>

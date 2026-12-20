@@ -378,7 +378,7 @@ export function DashboardPage() {
                 {formatNumber(k.total_count)}
               </div>
               <div style={{ fontSize: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <span className="chip chip-danger" style={{ fontSize: 11 }}>
+                <span className="chip chip-major" style={{ fontSize: 11 }}>
                   Major: {formatNumber(k.major_count)}
                 </span>
                 <span className="chip chip-success" style={{ fontSize: 11 }}>
@@ -459,7 +459,7 @@ export function DashboardPage() {
 
             {/* Pending Solutions Alert */}
             <Link
-              to="/breakdowns"
+              to="/breakdowns?pending_solution=true"
               className="card"
               style={{
                 padding: '16px 18px',
@@ -897,7 +897,7 @@ export function DashboardPage() {
                               ✓ {lang === 'ar' ? 'موثّق لها خطة' : 'Documented'}
                             </span>
                           ) : (
-                            <span className="chip chip-danger">
+                            <span className="chip chip-major">
                               {lang === 'ar' ? 'تحتاج خطة جذرية' : 'Needs Action Plan'}
                             </span>
                           )}
