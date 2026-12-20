@@ -11,10 +11,32 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+const ENGLISH_MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+const ENGLISH_MONTHS_SHORT = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
 function parseMonthNumber(val) {
   if (val == null || val === '') return null;
   const num = Number(val);
   if (Number.isInteger(num) && num >= 1 && num <= 12) return num;
+  const rawLower = String(val).trim().toLowerCase();
+  if (!rawLower) return null;
+  const engIdx = ENGLISH_MONTHS.indexOf(rawLower);
+  if (engIdx >= 0) return engIdx + 1;
+  const engShortIdx = ENGLISH_MONTHS_SHORT.indexOf(rawLower.replace(/\.$/, ''));
+  if (engShortIdx >= 0) return engShortIdx + 1;
   const norm = normalizeArabic(String(val));
   if (!norm) return null;
   const normalizedMonths = ARABIC_MONTHS.map((m) => normalizeArabic(m));
@@ -228,9 +250,8 @@ export function createSettingsAndImportRouter(db) {
           const dmRaw = String(row[colDoMonth] ?? '').trim();
           const dOff = row[colDoOff];
           if (dy >= 2000 && dy <= 2100 && dmRaw && dOff !== null && dOff !== '') {
-            const mIdx = ARABIC_MONTHS.indexOf(dmRaw);
-            const mNum = mIdx >= 0 ? mIdx + 1 : Number(dmRaw);
-            if (mNum >= 1 && mNum <= 12 && Number(dOff) > 0) {
+            const mNum = parseMonthNumber(dmRaw);
+            if (mNum && mNum >= 1 && mNum <= 12 && Number(dOff) > 0) {
               daysOffRows.push({ year: dy, month: mNum, days_off: Number(dOff) });
             }
           }
@@ -315,9 +336,8 @@ export function createSettingsAndImportRouter(db) {
               const dmRaw = String(row[cM] ?? '').trim();
               const dOff = row[cOff];
               if (dy >= 2000 && dy <= 2100 && dmRaw && dOff !== null && dOff !== '') {
-                const mIdx = ARABIC_MONTHS.indexOf(dmRaw);
-                const mNum = mIdx >= 0 ? mIdx + 1 : Number(dmRaw);
-                if (mNum >= 1 && mNum <= 12 && Number(dOff) > 0 && !seenDo.has(`${dy}-${mNum}`)) {
+                const mNum = parseMonthNumber(dmRaw);
+                if (mNum && mNum >= 1 && mNum <= 12 && Number(dOff) > 0 && !seenDo.has(`${dy}-${mNum}`)) {
                   daysOffRows.push({ year: dy, month: mNum, days_off: Number(dOff) });
                   seenDo.add(`${dy}-${mNum}`);
                 }
