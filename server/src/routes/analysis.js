@@ -861,6 +861,8 @@ export function createAnalysisRouter(db) {
   router.get('/dashboard', async (req, res, next) => {
     try {
       const yearParam = String(req.query.year || 'latest').trim().toLowerCase();
+      const basisParam = String(req.query.basis || 'minor').trim().toLowerCase();
+      const basis = ['minor', 'major', 'all'].includes(basisParam) ? basisParam : 'minor';
       const plantId = req.query.plant_id ? Number(req.query.plant_id) : null;
       const deptId = req.query.department_id ? Number(req.query.department_id) : null;
 
@@ -929,45 +931,73 @@ export function createAnalysisRouter(db) {
         return daysOff.forUpToDate(y, r.from, r.to, hrs);
       }
 
-      const periodRecs = isAllYears
-        ? scopedAll
-        : scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${selectedYear}-`));
+      const matchesBasis = (r) => {
+        if (basis === 'all') return true;
+        const cls = classifyBreakdown(Number(r.duration_minutes) || 0, settings);
+        return basis === 'major' ? cls === 'Major' : cls === 'Minor';
+      };
+
+      const filterYearUtd = (list, y) => {
+        if (y === null) return list;
+        const r = getUpToDateRange(y, today);
+        return list.filter((rec) => rec.breakdown_date >= r.from && rec.breakdown_date <= r.to);
+      };
+
+      const allPeriodRecs = filterYearUtd(scopedAll, selectedYear);
+      const periodRecs = allPeriodRecs.filter(matchesBasis);
       const currAvail = calcPeriodAvail(selectedYear);
 
-      function summarizeKpis(recs, availMin) {
-        const m = computeMetrics(null, 'overall', recs, availMin, null, settings);
-        let prodLossMin = 0;
+      function summarizeKpis(fullRecs, availMin) {
+        const mAll = computeMetrics(null, 'overall', fullRecs, availMin, null, settings);
+        const basisRecs = fullRecs.filter(matchesBasis);
+        const mBasis = computeMetrics(null, 'overall', basisRecs, availMin, null, settings);
+
+        const basisDuration =
+          basis === 'minor' ? mAll.repair_time.minor_only : basis === 'major' ? mAll.major.duration : mAll.total_duration;
+        const basisMttr =
+          basis === 'minor' ? mAll.mttr.minor_only : basis === 'major' ? mAll.major.mttr : mAll.mttr.all_breakdowns;
+        const basisMtbf =
+          basis === 'minor' ? mAll.mtbf.minor_only : basis === 'major' ? mAll.major.mtbf : mAll.mtbf.all_breakdowns;
+
+        // On 'minor' (Analysis default) & 'all', Production Impact matches AnalysisPage (all breakdowns affecting production);
+        // on 'major', it isolates Major breakdowns affecting production.
+        const prodSource = basis === 'major' ? mBasis.production_effect : mAll.production_effect;
+
         let pendingSolutions = 0;
-        for (const r of recs) {
-          if (r.production_effect) {
-            prodLossMin += Number(r.production_effect_minutes) || Number(r.duration_minutes) || 0;
-          }
+        const pendingSource = basis === 'major' ? basisRecs : fullRecs;
+        for (const r of pendingSource) {
           if (!r.solution || !String(r.solution).trim()) pendingSolutions++;
         }
+
         const availabilityPct =
-          availMin > 0 ? Math.max(0, Math.min(100, Number((((availMin - m.total_duration) / availMin) * 100).toFixed(2)))) : 100;
+          availMin > 0 ? Math.max(0, Math.min(100, Number((((availMin - basisDuration) / availMin) * 100).toFixed(2)))) : 100;
+
         return {
           availability_pct: availabilityPct,
-          total_count: m.total_count,
-          total_duration: m.total_duration,
-          major_count: m.major.count,
-          major_duration: m.major.duration,
-          minor_count: m.minor.count,
-          minor_duration: m.minor.duration,
-          mttr_minor: m.mttr.minor_only,
-          mtbf_minor: m.mtbf.minor_only,
-          production_loss_count: m.production_effect.count,
-          production_loss_minutes: prodLossMin,
+          total_count: basis === 'major' ? mAll.major.count : mAll.total_count,
+          basis_count: basisRecs.length,
+          total_duration: basisDuration,
+          all_duration: mAll.total_duration,
+          major_count: mAll.major.count,
+          major_duration: mAll.major.duration,
+          minor_count: mAll.minor.count,
+          minor_duration: mAll.minor.duration,
+          mttr: basisMttr,
+          mtbf: basisMtbf,
+          mttr_minor: mAll.mttr.minor_only,
+          mtbf_minor: mAll.mtbf.minor_only,
+          production_loss_count: prodSource.count,
+          production_loss_minutes: prodSource.duration,
           pending_solutions: pendingSolutions,
         };
       }
 
-      const kpis = summarizeKpis(periodRecs, currAvail.available_minutes);
+      const kpis = summarizeKpis(allPeriodRecs, currAvail.available_minutes);
       let prevYear = null;
       let prevKpis = null;
       if (!isAllYears && selectedYear && yearsPresent.includes(selectedYear - 1)) {
         prevYear = selectedYear - 1;
-        const prevRecs = scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${prevYear}-`));
+        const prevRecs = filterYearUtd(scopedAll, prevYear);
         const prevAvail = calcPeriodAvail(prevYear);
         prevKpis = summarizeKpis(prevRecs, prevAvail.available_minutes);
       }
@@ -979,13 +1009,16 @@ export function createAnalysisRouter(db) {
         const mm = String(m).padStart(2, '0');
         const row = { month: m, month_name_ar: ARABIC_MONTHS[m - 1] };
         for (const y of overlayYears) {
-          const mRecs = scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${y}-${mm}`));
+          const mFullRecs = scopedAll.filter((r) => String(r.breakdown_date).startsWith(`${y}-${mm}`));
           const mAvail = daysOff.forMonth(y, m, hrs);
-          const met = computeMetrics(m, ARABIC_MONTHS[m - 1], mRecs, mAvail.available_minutes, null, settings);
-          row[`count_${y}`] = met.total_count;
-          row[`downtime_${y}`] = met.total_duration;
-          row[`mttr_${y}`] = met.mttr.minor_only;
-          row[`mtbf_${y}`] = met.mtbf.minor_only;
+          const met = computeMetrics(m, ARABIC_MONTHS[m - 1], mFullRecs, mAvail.available_minutes, null, settings);
+          row[`count_${y}`] = basis === 'minor' ? met.minor.count : basis === 'major' ? met.major.count : met.total_count;
+          row[`downtime_${y}`] =
+            basis === 'minor' ? met.repair_time.minor_only : basis === 'major' ? met.major.duration : met.total_duration;
+          row[`mttr_${y}`] =
+            basis === 'minor' ? met.mttr.minor_only : basis === 'major' ? met.major.mttr : met.mttr.all_breakdowns;
+          row[`mtbf_${y}`] =
+            basis === 'minor' ? met.mtbf.minor_only : basis === 'major' ? met.mtbf.major_only : met.mtbf.all_breakdowns;
         }
         multiYearTrend.push(row);
       }
@@ -1074,25 +1107,27 @@ export function createAnalysisRouter(db) {
       // 4. Plant Performance Breakdown
       const plantBreakdown = plants
         .map((p) => {
-          const pRecs = periodRecs.filter((r) => Number(r.plant_id) === Number(p.id));
-          if (pRecs.length === 0) return null;
-          const m = computeMetrics(p.id, p.name, pRecs, currAvail.available_minutes, null, settings, Boolean(p.is_active));
+          const pFullRecs = allPeriodRecs.filter((r) => Number(r.plant_id) === Number(p.id));
+          const pBasisRecs = pFullRecs.filter(matchesBasis);
+          if (pBasisRecs.length === 0) return null;
+          const m = computeMetrics(p.id, p.name, pFullRecs, currAvail.available_minutes, null, settings, Boolean(p.is_active));
           return {
             id: Number(p.id),
             name: p.name,
-            total_count: m.total_count,
-            total_duration: m.total_duration,
+            total_count: basis === 'minor' ? m.minor.count : basis === 'major' ? m.major.count : m.total_count,
+            total_duration:
+              basis === 'minor' ? m.repair_time.minor_only : basis === 'major' ? m.major.duration : m.total_duration,
             major_count: m.major.count,
             minor_count: m.minor.count,
             prod_effect_count: m.production_effect.count,
-            mttr: m.mttr.minor_only,
-            mtbf: m.mtbf.minor_only,
+            mttr: basis === 'minor' ? m.mttr.minor_only : basis === 'major' ? m.major.mttr : m.mttr.all_breakdowns,
+            mtbf: basis === 'minor' ? m.mtbf.minor_only : basis === 'major' ? m.mtbf.major_only : m.mtbf.all_breakdowns,
           };
         })
         .filter(Boolean)
         .sort((a, b) => b.total_duration - a.total_duration);
 
-      // 5. Top Technicians Leaderboard (top 8 by resolved breakdown count)
+      // 5. Top Technicians Leaderboard (top 8 by resolved breakdown count in selected basis)
       const techMap = new Map();
       for (const r of periodRecs) {
         const tid = Number(r.technician_id);
@@ -1109,7 +1144,7 @@ export function createAnalysisRouter(db) {
             major_count: m.major.count,
             minor_count: m.minor.count,
             total_duration: m.total_duration,
-            mttr: m.mttr.minor_only,
+            mttr: basis === 'minor' ? m.mttr.minor_only : basis === 'major' ? m.major.mttr : m.mttr.all_breakdowns,
           };
         })
         .sort((a, b) => b.total_count - a.total_count || b.total_duration - a.total_duration)
@@ -1142,6 +1177,7 @@ export function createAnalysisRouter(db) {
 
       res.json({
         year: isAllYears ? 'all' : selectedYear,
+        basis,
         prev_year: prevYear,
         available_years: yearsPresent,
         overlay_years: overlayYears,

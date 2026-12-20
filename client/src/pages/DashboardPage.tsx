@@ -35,11 +35,15 @@ import { ARABIC_MONTHS, ENGLISH_MONTHS, formatDurationParts, formatNumber } from
 interface KpiBlock {
   availability_pct: number;
   total_count: number;
+  basis_count?: number;
   total_duration: number;
+  all_duration?: number;
   major_count: number;
   major_duration: number;
   minor_count: number;
   minor_duration: number;
+  mttr: number | null;
+  mtbf: number | null;
   mttr_minor: number | null;
   mtbf_minor: number | null;
   production_loss_count: number;
@@ -175,6 +179,7 @@ function heatCellStyle(val: number, max: number): React.CSSProperties {
 export function DashboardPage() {
   const { lang, tr } = useApp();
   const [year, setYear] = useState<string>('latest');
+  const [basis, setBasis] = useState<'minor' | 'major' | 'all'>('minor');
   const [plantId, setPlantId] = useState<string>('');
   const [deptId, setDeptId] = useState<string>('');
   const [trendMetric, setTrendMetric] = useState<'count' | 'downtime' | 'mttr' | 'mtbf'>('count');
@@ -185,7 +190,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     setLoading(true);
-    const params = new URLSearchParams({ year });
+    const params = new URLSearchParams({ year, basis });
     if (plantId) params.set('plant_id', plantId);
     if (deptId) params.set('department_id', deptId);
     api
@@ -196,7 +201,7 @@ export function DashboardPage() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [year, plantId, deptId]);
+  }, [year, basis, plantId, deptId]);
 
   const months = lang === 'ar' ? ARABIC_MONTHS : ENGLISH_MONTHS;
 
@@ -250,6 +255,31 @@ export function DashboardPage() {
         </div>
 
         <div className="no-print" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {/* Calculation Basis Toggle: Minor (matches Analysis) / Major / All */}
+          <div className="segmented" role="tablist" aria-label="Calculation basis">
+            <button
+              className={basis === 'minor' ? 'active' : ''}
+              onClick={() => setBasis('minor')}
+              title={lang === 'ar' ? 'نفس أساس صفحة التحليل والإكسل (Minor فقط)' : 'Matches Analysis & Excel (Minor only)'}
+            >
+              {lang === 'ar' ? 'Minor' : 'Minor'}
+            </button>
+            <button
+              className={basis === 'major' ? 'active' : ''}
+              onClick={() => setBasis('major')}
+              title={lang === 'ar' ? 'الأعطال الجسيمة فقط (Major)' : 'Major breakdowns only'}
+            >
+              {lang === 'ar' ? 'Major' : 'Major'}
+            </button>
+            <button
+              className={basis === 'all' ? 'active' : ''}
+              onClick={() => setBasis('all')}
+              title={lang === 'ar' ? 'إجمالي الكل (Major + Minor معاً)' : 'Combined All (Major + Minor)'}
+            >
+              {lang === 'ar' ? 'الكل' : 'All'}
+            </button>
+          </div>
+
           <select
             className="select"
             style={{ width: 'auto', minWidth: 118 }}
@@ -358,11 +388,21 @@ export function DashboardPage() {
               <DeltaBadge curr={k.total_count} prev={pk?.total_count} lowerIsBetter={true} prevYear={data.prev_year} lang={lang} />
             </div>
 
-            {/* Total Downtime */}
+            {/* Total Downtime / Repair Time */}
             <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>
-                  {lang === 'ar' ? 'إجمالي وقت التوقف' : 'Total Downtime'}
+                  {basis === 'minor'
+                    ? lang === 'ar'
+                      ? 'وقت الإصلاح (Minor)'
+                      : 'Repair Time (Minor)'
+                    : basis === 'major'
+                      ? lang === 'ar'
+                        ? 'وقت التوقف (Major)'
+                        : 'Downtime (Major)'
+                      : lang === 'ar'
+                        ? 'إجمالي التوقف (الكل)'
+                        : 'Total Downtime (All)'}
                 </span>
                 <Clock size={16} style={{ color: '#D97706' }} />
               </div>
@@ -370,7 +410,10 @@ export function DashboardPage() {
                 {formatDurationParts(k.total_duration, lang).primary}
               </div>
               <div className="num" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                {formatNumber(k.total_duration)} {lang === 'ar' ? 'دقيقة إجمالاً' : 'min total'}
+                {formatNumber(k.total_duration)} {lang === 'ar' ? 'دقيقة' : 'min'}
+                {basis === 'minor' && k.all_duration != null && k.all_duration > k.total_duration
+                  ? ` · ${lang === 'ar' ? 'الكل' : 'All'}: ${formatNumber(k.all_duration)}`
+                  : ''}
               </div>
               <DeltaBadge curr={k.total_duration} prev={pk?.total_duration} lowerIsBetter={true} prevYear={data.prev_year} lang={lang} />
             </div>
@@ -396,21 +439,21 @@ export function DashboardPage() {
             <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>
-                  MTTR / MTBF (Minor)
+                  MTTR / MTBF ({basis === 'minor' ? 'Minor' : basis === 'major' ? 'Major' : lang === 'ar' ? 'الكل' : 'All'})
                 </span>
                 <Activity size={16} style={{ color: '#3B82F6' }} />
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                 <span className="num" style={{ fontSize: 22, fontWeight: 800 }}>
-                  {k.mttr_minor != null ? `${k.mttr_minor.toFixed(1)}m` : '–'}
+                  {k.mttr != null ? `${k.mttr.toFixed(1)}m` : '–'}
                 </span>
                 <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>/</span>
                 <span className="num" style={{ fontSize: 17, fontWeight: 700, color: '#16A34A' }}>
-                  {k.mtbf_minor != null ? `${formatNumber(Math.round(k.mtbf_minor))}m` : '–'}
+                  {k.mtbf != null ? `${formatNumber(Math.round(k.mtbf))}m` : '–'}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <DeltaBadge curr={k.mttr_minor} prev={pk?.mttr_minor} lowerIsBetter={true} prevYear={data.prev_year} lang={lang} />
+                <DeltaBadge curr={k.mttr} prev={pk?.mttr} lowerIsBetter={true} prevYear={data.prev_year} lang={lang} />
               </div>
             </div>
 

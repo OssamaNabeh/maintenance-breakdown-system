@@ -251,13 +251,23 @@ try {
   assert.equal(cmpMachYoy.yoy, true);
   assert.equal(cmpMachYoy.items[0].metrics_b.total_count, 5);
 
-  const dashRes = await req('GET', '/analysis/dashboard?year=2026');
+  const dashRes = await req('GET', '/analysis/dashboard?year=2026&basis=minor');
   assert.equal(dashRes.status, 200);
+  assert.equal(dashRes.json.basis, 'minor');
   assert.equal(dashRes.json.kpis.total_count, 5);
+  assert.equal(dashRes.json.kpis.basis_count, 4);
   assert.ok(dashRes.json.pareto_machines.length >= 1, 'Dashboard Pareto should include machines');
   assert.equal(dashRes.json.multi_year_trend.length, 12);
   assert.ok(dashRes.json.heatmap.by_plant.rows.length >= 1, 'Dashboard heatmap should include plants');
   assert.ok(dashRes.json.recurring_watchlist.length >= 1, 'Dashboard watchlist should include repeated fault');
+
+  const dashMajor = await req('GET', '/analysis/dashboard?year=2026&basis=major');
+  assert.equal(dashMajor.status, 200);
+  assert.equal(dashMajor.json.kpis.total_count, 1);
+  const dashAll = await req('GET', '/analysis/dashboard?year=2026&basis=all');
+  assert.equal(dashAll.status, 200);
+  assert.equal(dashAll.json.kpis.basis_count, 5);
+  assert.ok(dashAll.json.kpis.total_duration > dashRes.json.kpis.total_duration);
 
   // Full 6-sheet Excel Export as Admin (with LIVE formulas & 4 native OpenXML charts)
   const expRes = await fetch(`${base}/analysis/export?year=2026`, {
