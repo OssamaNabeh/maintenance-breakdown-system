@@ -569,6 +569,82 @@ export function createAuthRouter(db) {
     }
   });
 
+  router.put('/users/:id', requireAuth, requireAdmin, async (req, res, next) => {
+    try {
+      const id = Number(req.params.id);
+      const existing = await db.get('SELECT id, username, display_name, role, is_active FROM users WHERE id = ?', [id]);
+      if (!existing) throw new ApiError(404, 'NOT_FOUND', 'User not found.');
+
+      const username =
+        req.body?.username !== undefined
+          ? String(req.body.username).trim().toLowerCase()
+          : existing.username;
+      const display_name =
+        req.body?.display_name !== undefined
+          ? String(req.body.display_name).trim()
+          : existing.display_name;
+      const password = req.body?.password !== undefined ? String(req.body.password) : '';
+      const role =
+        req.body?.role !== undefined
+          ? req.body.role === 'admin'
+            ? 'admin'
+            : 'engineer'
+          : existing.role;
+
+      if (!username || username.length < 3 || /\s/.test(username)) {
+        throw new ApiError(
+          422,
+          'VALIDATION_FAILED',
+          'Username must be at least 3 characters without spaces.',
+          'username'
+        );
+      }
+      if (!display_name) {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Display name is required.', 'display_name');
+      }
+      if (password && password.length < 6) {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Password must be at least 6 characters.', 'password');
+      }
+      if (id === req.user.id && role !== 'admin') {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'You cannot remove your own admin role.', 'role');
+      }
+
+      const conflict = await db.get('SELECT id FROM users WHERE LOWER(username) = ? AND id != ?', [username, id]);
+      if (conflict) {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Username already exists.', 'username');
+      }
+
+      if (password) {
+        await db.run(
+          `UPDATE users SET username = ?, display_name = ?, role = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [username, display_name, role, hashPassword(password), id]
+        );
+      } else {
+        await db.run(
+          `UPDATE users SET username = ?, display_name = ?, role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [username, display_name, role, id]
+        );
+      }
+
+      const updated = await db.get(
+        'SELECT id, username, display_name, role, is_active, last_login_at, login_count, created_at FROM users WHERE id = ?',
+        [id]
+      );
+      await logAudit(
+        db,
+        'user',
+        id,
+        'update',
+        { username: existing.username, display_name: existing.display_name, role: existing.role },
+        { username, display_name, role, password_reset: Boolean(password) },
+        auditMeta(req)
+      );
+      res.json({ data: { ...updated, is_active: Boolean(updated.is_active) } });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/users/:id/toggle', requireAuth, requireAdmin, async (req, res, next) => {
     try {
       const id = Number(req.params.id);

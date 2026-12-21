@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Download, KeyRound, Plus, Power, RotateCw, Save, Upload, Users } from 'lucide-react';
+import { CheckCircle2, Download, KeyRound, Pencil, Plus, Power, RotateCw, Save, Upload, Users, X } from 'lucide-react';
 import { api, getAuthToken } from '../api/client';
 import { useApp } from '../app/AppContext';
 import { formatNumber } from '../i18n/translations';
@@ -229,6 +229,35 @@ export function SettingsPage() {
       loadUsers();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to create account', 'error');
+    }
+  };
+
+  const [editingUser, setEditingUser] = useState<{
+    id: number;
+    username: string;
+    display_name: string;
+    role: 'admin' | 'engineer';
+    password: string;
+  } | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+
+  const saveEditUser = async () => {
+    if (!editingUser) return;
+    setSavingUser(true);
+    try {
+      await api.put(`/auth/users/${editingUser.id}`, {
+        username: editingUser.username,
+        display_name: editingUser.display_name,
+        role: editingUser.role,
+        ...(editingUser.password ? { password: editingUser.password } : {}),
+      });
+      setEditingUser(null);
+      notify(lang === 'ar' ? 'تم تحديث بيانات الحساب بنجاح.' : 'Account updated successfully.');
+      loadUsers();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to update account', 'error');
+    } finally {
+      setSavingUser(false);
     }
   };
 
@@ -624,6 +653,83 @@ export function SettingsPage() {
             </div>
           </div>
 
+          {editingUser && (
+            <div className="card" style={{ borderColor: 'var(--primary)' }}>
+              <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <Pencil size={15} />
+                  <span>
+                    {lang === 'ar'
+                      ? `تعديل الحساب: ${editingUser.username}`
+                      : `Edit Account: ${editingUser.username}`}
+                  </span>
+                </h2>
+                <button className="icon-btn" onClick={() => setEditingUser(null)} title={tr('cancel')}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="card-body">
+                <div className="form-grid-3" style={{ alignItems: 'end' }}>
+                  <div className="field">
+                    <label className="field-label">{lang === 'ar' ? 'اسم المستخدم' : 'Username'}</label>
+                    <input
+                      className="input"
+                      dir="ltr"
+                      value={editingUser.username}
+                      onChange={(e) => setEditingUser({ ...editingUser, username: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{lang === 'ar' ? 'الاسم المعروض' : 'Display Name'}</label>
+                    <input
+                      className="input"
+                      value={editingUser.display_name}
+                      onChange={(e) => setEditingUser({ ...editingUser, display_name: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">
+                      {lang === 'ar' ? 'كلمة مرور جديدة (اختياري)' : 'New Password (optional)'}
+                    </label>
+                    <input
+                      type="password"
+                      className="input"
+                      dir="ltr"
+                      value={editingUser.password}
+                      onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
+                      placeholder={lang === 'ar' ? 'اتركه فارغاً للإبقاء على الحالية' : 'Leave blank to keep current'}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 10, marginTop: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    className="select"
+                    style={{ width: 'auto' }}
+                    value={editingUser.role}
+                    disabled={editingUser.id === user?.id}
+                    onChange={(e) =>
+                      setEditingUser({ ...editingUser, role: e.target.value as 'admin' | 'engineer' })
+                    }
+                  >
+                    <option value="engineer">
+                      {lang === 'ar' ? 'مهندس (كل الصلاحيات عدا رفع Excel)' : 'Engineer (all except Excel import)'}
+                    </option>
+                    <option value="admin">
+                      {lang === 'ar' ? 'مطور / مدير (كل الصلاحيات + رفع Excel)' : 'Admin / Developer (full access)'}
+                    </option>
+                  </select>
+                  <button className="btn btn-primary btn-sm" disabled={savingUser} onClick={saveEditUser}>
+                    <Save size={15} />
+                    <span>{lang === 'ar' ? 'حفظ التعديل' : 'Save Changes'}</span>
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setEditingUser(null)}>
+                    <span>{tr('cancel')}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="card">
             <div className="table-wrap">
               <table className="data-table">
@@ -670,15 +776,32 @@ export function SettingsPage() {
                         </span>
                       </td>
                       <td>
-                        {u.id !== user?.id && (
+                        <div style={{ display: 'inline-flex', gap: 4 }}>
                           <button
                             className="icon-btn"
-                            onClick={() => toggleUser(u)}
-                            title={u.is_active ? tr('deactivate') : tr('reactivate')}
+                            onClick={() =>
+                              setEditingUser({
+                                id: u.id,
+                                username: u.username,
+                                display_name: u.display_name,
+                                role: u.role,
+                                password: '',
+                              })
+                            }
+                            title={lang === 'ar' ? 'تعديل الحساب' : 'Edit account'}
                           >
-                            {u.is_active ? <Power size={15} /> : <RotateCw size={15} />}
+                            <Pencil size={15} />
                           </button>
-                        )}
+                          {u.id !== user?.id && (
+                            <button
+                              className="icon-btn"
+                              onClick={() => toggleUser(u)}
+                              title={u.is_active ? tr('deactivate') : tr('reactivate')}
+                            >
+                              {u.is_active ? <Power size={15} /> : <RotateCw size={15} />}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
